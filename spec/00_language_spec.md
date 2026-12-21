@@ -14,11 +14,13 @@
 4. **本番環境でも実行時安全チェックを絶対に省略しない**: 整数オーバーフロー、ゼロ除算、配列／スライス境界、`where` 精錬条件、ホスト境界 `effect` の `ensures` 検証は、リリースビルドを含め常に有効とする。
 5. **最小言語コアと純粋 Sheer パッケージの明確な境界**: `Money`、`Decimal`、`Timestamp`、`Duration`、`Uuid`、`Secret<T, S>` 等の業務ドメイン型や特定プロトコル生成器はコンパイラ組み込みにせず、階層標準ライブラリ（`std.*`）および純粋 Sheer 拡張パッケージ・外部エコシステムツールとして提供する。
 6. **上向き仕様抽出（証明ファイルゼロ）**: 単一の `.sheer` ソースコードから、以下の全工程を一気通貫で駆動する。
-   - `sheer diff <old> <new> --fail-on-weaken`（VCS 非依存の 2 パス比較＋任意 `--git-base <ref>` 補助。契約弱化・効果拡大・レイヤー変更・本番 `with` 結線差分の 1 画面仕様差分監査。承認アノテーションやロックファイル儀式は不要）
-   - `sheer verify`（L2 単一外部 SMT ソルバ増分 SMT-LIB2 証明［既定 Z3／cvc5 切替可］＋ L3 組み込み有界明示状態モデル検査［任意 `--emit-tla` 直接 TLA+ 出力］）
-   - `sheer doc` / `sheer spec`（プロトコル中立な Markdown API/仕様書 ＋ 構造化 `SpecGraph` JSON 抽出。OpenAPI 3.1 / AsyncAPI / GraphQL 等は `SpecGraph` JSON を読む外部ツールが担う）
+   - `sheer check`（型・効果・オプショナル汎用レイヤー・MVS・並行・`@sensitive` 公開境界 `SHR-DOC-SENS-001`・`@test` 隔離 `SHR-TEST-CALL` を完全オフラインで静的検証。公開ライブラリ向けの `--as-dependency` およびロック厳格照合 `--locked` に対応）
+   - `sheer diff <old> <new> --fail-on-weaken`（VCS 非依存の 2 パス比較＋任意 `--git-base <ref>` 補助［生 Git オブジェクト直接読み出し］。契約弱化・効果拡大・レイヤー変更・依存／`[overrides]`／所有権移転・本番 `with` 結線差分の 1 画面仕様差分監査。`@approved` 等の承認アノテーションや証明承認ロックファイル儀式は不要）
+   - `sheer verify`（到達可能リンク集合 `LinkedModules` 上の L2 単一外部 SMT ソルバ増分 SMT-LIB2 証明［既定 Z3／cvc5 切替可］＋ L3 組み込み有界明示状態モデル検査［任意 `--emit-tla` 直接 TLA+ 出力］）
+   - `sheer doc` / `sheer spec`（プロトコル中立な Markdown API/仕様書 ＋ 構造化 `SpecGraph` JSON `sheer.specgraph/v2` 抽出。OpenAPI 3.1 / AsyncAPI / GraphQL 等は `SpecGraph` JSON を読む外部ツールが担う）
    - `sheer test`（外部 I/O・OS 効果を型レベルで隔離した決定論テスト）
    - `sheer build`（決定的な単一ネイティブ静的バイナリ生成）
+   - `sheer lock` / `sheer fetch`（`git` 依存が存在する場合のみ使用する条件付き分散ソース固定ピン `sheer.lock` の更新・キャッシュ取得。コンパイラ／検証コマンド本体は完全オフライン）
 
 ---
 
@@ -64,7 +66,7 @@ Sheer は以下の構文・概念を言語仕様から明確に除外する。
 - `::` パス区切り（区切りは `.` に一本化）
 - `unsafe`、生ポインタ、手動メモリ管理・アロケータ制御構文
 - 組み込み `panics` 効果、`Host` 神オブジェクト、透過 `type` エイリアス
-- 承認コメントや別立て証明ファイル・ロックファイル儀式
+- 承認アノテーション（`@approved`）や別立ての証明ファイル・証明承認ロックファイル儀式（なお、`sheer.lock` は外部 `git` 依存が存在する場合にのみ必須となる条件付きの分散ソース固定ピンであり、証明・契約承認手続きとは明確に分離される）
 
 ### 2.5 区切り記号と Prelude
 
@@ -125,7 +127,7 @@ Sheer は以下の構文・概念を言語仕様から明確に除外する。
   - 値メソッドと関連関数は型ごとに単一のメンバー名前空間を共有する。
 - **`impl` 構文とパッケージ孤児規則**:
   - 構文は `impl TraitOrEffect for Type { ... }`（`impl` ブロック内での `pub` は禁止）。
-  - **コヒーレンス（孤児規則）**: `impl` は `TraitOrEffect` または `Type` のいずれかを定義する**パッケージ**（`sheer.toml` 単位）にのみ配置でき、ビルド全体を通じて `(TraitOrEffect, Type)` の組は高々 1 つに一意でなければならない（重複時は `SHR-IMPL-DUPLICATE`）。
+  - **コヒーレンス（孤児規則とグローバル一意性）**: `impl` は `TraitOrEffect` または `Type` のいずれかを定義する**パッケージ**（`sheer.toml` 単位）にのみ配置できる。外部パッケージはビルド全体を通じて正規パッケージ識別子 `<ns>` ごとに高々 1 インスタンスへ解決されるため（詳細は [spec/01_stdlib_and_layers.md](01_stdlib_and_layers.md) を参照）、`(TraitOrEffect, Type)` の組はビルド全体で高々 1 つに一意でなければならない（重複時は `SHR-IMPL-DUPLICATE`）。
 - **`interface` の責務限定**:
   - `interface` は**純粋データ多相（`effects {}` 専用）**に限定する（例: `Eq`, `Ord`, `Codec<T>`）。
   - 副作用や依存注入を伴うポートはすべて `effect` を用いる。ジェネリック型境界（`<T: Codec>`）に指定できるのは `interface` のみとする。
@@ -227,14 +229,14 @@ with { Clock: fixedClock, Db: memDb } {
   - 行変数 **`<effects E>` は `suspends` を含まない効果行のみ**に束縛される。非同期高階関数は `effects { suspends, E }` と明示し（本体で `op().await`）、同期高階関数は `effects { E }` と書く（本体で `op()`）。効果行 $R$ を持つクロージャを `effects { F, E }` へ渡すと $E = R \setminus (F \cup \{\texttt{suspends}\})$ に一意単一化されるため、純粋または同期クロージャも非同期高階関数へシームレスに渡せる。
 - **証拠渡し（Evidence Passing）とコールバック Shim**:
   - ジェネリック関数 `withRetry<T, Err, effects E>` の行変数 `E` は、動的なグローバルテーブルやスレッドローカル状態を使わず、静的な不透明証拠引数として値渡し（パラメトリック・トンネリング）する（`E = {}` 時はゼロサイズ単位値）。
-  - 操作レベル `<effects E>` を持つ効果操作（`Http.listen<effects E>` 等）は、ハンドラディスパッチ境界で行証拠引数を受け渡し、呼び出し地点で具体証拠型との変換アダプタを生成する（現行ブートストラップ Go バックエンドでの具体的表現は `02_architecture_and_roadmap.md` を参照）。
+  - 操作レベル `<effects E>` を持つ効果操作（`Http.listen<effects E>` 等）は、ハンドラディスパッチ境界で行証拠引数を受け渡し、呼び出し地点で具体証拠型との変換アダプタを生成する（Stage 0 ブートストラップ実装での具体的表現は [spec/02_architecture_and_roadmap.md](02_architecture_and_roadmap.md) を参照）。
 
 ### 4.4 `main()` の標準ルート効果と `@test` の完全隔離
 
 - `pub fn main()` が宣言した `effects { ... }` のうち、ランタイムがルートハンドラを自動供給するのは、階層標準ライブラリの**OS 境界効果**（`std.os.env.Env`, `std.os.io.Stdio`, `std.os.fs.Fs`, `std.os.net.Net`）と**時刻・乱数ポート**（`std.time.clock.Clock`, `std.random.Random`）のうち、**`main()` が明示宣言した部分集合のみ**とする（加えて組み込み `suspends`, `stateful`）。
 - **`std.net.http.Http` は OS ルート効果ではなく `std.os.net.Net` 上に構築された高位標準パッケージ**であり、`main()` 内で `with { Http: HttpServer.default() } { ... }` として明示結線する。
-- `main()` に未束縛の業務／サードパーティ効果（`Db`, `Http`, `Stripe` 等）が残った場合はコンパイルエラー（`SHR-CHK-MAIN-UNHANDLED`）となる。
-- **`@test` 関数の既定効果は `effects { suspends, stateful }` のみ（OS・外部効果ゼロ）**。`Clock`、`Random`、`Env`、`Fs`、`Net`、`Http` 等をモックなしに `@test` 内で呼ぶことは型エラーで完全に遮断される。
+- `main()` に未束縛の業務／サードパーティ効果（`Db`, `Http`, `Stripe` 等）が残った場合はコンパイルエラー（`SHR-CHK-MAIN-UNHANDLED`）となる。また `sheer run` / `sheer build` が実行エントリポイントとして受け付ける `pub fn main()` はルートパッケージ内のものに限られ、依存パッケージ内の `pub fn main()` を直接実行・ビルド対象とすることは禁止する（`SHR-RUN-DEP-MAIN`）。
+- **`@test` 関数の既定効果は `effects { suspends, stateful }` のみ（OS・外部効果ゼロ）**。`Clock`、`Random`、`Env`、`Fs`、`Net`、`Http` 等をモックなしに `@test` 内で呼ぶことは型エラーで完全に遮断される。さらに非 `@test` コードからの `@test` 関数呼び出しおよび関数値参照は **`SHR-TEST-CALL`**、本番ファイル（`*.sheer`）からの `*_test.sheer` インポートは **`SHR-LAYER-TEST-IMPORT`** で静的に禁止する。
 
 ### 4.5 シャドーイング制御・減衰・`@sealed` セキュリティ
 
@@ -277,25 +279,26 @@ with { Clock: fixedClock, Db: memDb } {
 
 ---
 
-## 6. 3 層アーキテクチャ・仕様差分・形式検証・仕様抽出
+## 6. オプショナル汎用アーキテクチャレイヤー・分散パッケージ・仕様差分・形式検証・仕様抽出
 
-### 6.1 3 層鎖（`domain < workflow < service`）
+### 6.1 オプショナル＆自由名の汎用アーキテクチャレイヤー（案 A）と分散パッケージ境界
 
-モジュールの所属レイヤーは `.sheer` 内の自己申告ではなく、**`sheer.toml` の `[layers]` パスマッピングのみで決定**する（詳細は [spec/01_stdlib_and_layers.md](01_stdlib_and_layers.md) を参照）。上位レイヤーは下位レイヤーの全機能とインポートを利用できる。
+Sheer はコンパイラ本体に特定の固定レイヤー名をハードコードせず、**`sheer.toml` におけるオプショナルかつ自由名の汎用アーキテクチャレイヤー（`[layers.<name>]`）**と、**中央レジストリなしの分散外部パッケージ管理（`[dependencies]` / `[overrides]` / 条件付き `sheer.lock`）**を採用する。完全なスキーマ、3 層／4 層レシピ、使用ベース強制規則、分散パッケージ仕様は [spec/01_stdlib_and_layers.md](01_stdlib_and_layers.md) を参照。
 
-| レイヤー | 許可される構成要素・標準パッケージ | 禁止される要素 |
-|---|---|---|
-| **`domain`** | 純粋コード（`effects {}`）のみ。`std.text.*` / `std.collections.*` / `std.encoding.*` 等の純粋ユーティリティ | `effect` 宣言、`with`、`suspends`、`stateful`、`actor`、`std.time.clock`、`std.random`、`std.os.*`、`std.net.*`、外部ドライバ |
-| **`workflow`** | `domain` の全機能 ＋ 業務 `effect` 宣言、`actor`、`stateful`、`suspends`、`task scope`/`spawn`、業務 `with`、`std.time.clock` (`Clock`)、`std.random` (`Random`) | `std.os.*`、`std.net.*`、外部ドライバ（`ext.*`）、`service` レイヤーのインポート |
-| **`service`** | `workflow` の全機能 ＋ `std.os.*`、`std.net.*`、外部インフラアダプタ（`impl Db for PgPool effects { Net }`）、本番 `with` 結線、`pub fn main()` | （特になし。ただし `main()` 終了時点で未束縛効果は禁止） |
+- **無レイヤーモード（既定・儀式ゼロ）**: `sheer.toml` に `[layers.<name>]` を記述しない場合、および `sheer.toml` を伴わない単一 `.sheer` ファイルでは、レイヤー制約を課さずに即座に記述できる。無レイヤー時であっても、効果行・`uses` 来歴・盲目的シャドーイング `@why`・`@sealed`・`main()` 未束縛効果検査・MVS・`Task<T>` 非流出・Leaf-Only `@exclusive`・契約検証・`@sensitive` 検査（`SHR-DOC-SENS-001`、`public_boundary = false` モード）・`@test` 隔離（`SHR-TEST-CALL` / `SHR-LAYER-TEST-IMPORT`）といった言語安全性不変条件はすべて常時有効である。
+- **レイヤー構成モード（`[layers.<name>]`）**: アーキテクチャ境界を強制したいパッケージでは、`sheer.toml` に任意名の `[layers.<name>]` サブテーブル（`paths`、非推移的 DAG `depends_on`、`allow_std`、`allow_deps`、`allow_effects`、`allow_effect_decls`、`allow_actors`、`allow_main`、`public_boundary`）を宣言する。従来の 3 層構成（`domain` / `workflow` / `service`）や 4 層構成（`model` / `state` / `controller` / `view`）はいずれも `[layers.<name>]` のレシピとして表現できる。モジュールの所属レイヤーは `.sheer` 内の自己申告を禁止し、`sheer.toml` のみで一元決定する。
+- **使用ベース（Use-Based）の強制**: レイヤー制約は `import` 文だけでなく、呼び出し先・関数値参照・構造体／アクターフィールド参照・`with` 束縛実装・式および関数型中の効果行・`uses(...)` 来歴・アクター型使用に対して構造的に強制される（`SHR-LAYER-VIOLATION`）。また各依存パッケージ自身に定義された `[layers.<name>]` および `public_boundary` も常に検証される。
+- **分散外部パッケージ境界**: `[dependencies]`（相対 `path` XOR 固定 `git` タグ／40 桁 `rev`）とルート専用の `[overrides]` により中央レジストリなしで外部パッケージを構成する。各パッケージは正規パッケージ識別子 `ns = replace(name, "-", "_")` を持ち、ビルド全体で `<ns>` ごとに高々 1 インスタンス（`SHR-PKG-CONFLICT`）、かつ各パッケージは自身の直接依存エイリアス経由でのみ外部モジュールを参照できる（`SHR-PKG-VISIBILITY`）。
 
 ### 6.2 `sheer diff <old> <new> --fail-on-weaken`（VCS 非依存 1 画面仕様差分ゲート）
 
-承認アノテーションやロックファイル儀式を設けず、仕様変更監査を VCS 非依存の 2 パス比較 **`sheer diff [--fail-on-weaken] [--json] <old> <new>`** に一本化する（Git 連携が必要な場合は排他的な任意オプション `--git-base <ref> [<head-path>]` により内部一時展開で比較できる）。
+`@approved` 等の承認アノテーションや証明承認ロックファイル儀式を設けず、仕様変更監査を VCS 非依存の 2 パス比較 **`sheer diff [--fail-on-weaken] [--json] [--locked] <old> <new>`** に一本化する（Git 連携が必要な場合は排他的な任意オプション **`--git-base <ref> [<head-path>]`** により、`git archive` を用いず生 Git オブジェクト［`ls-tree` ＋ `cat-file --batch`］からベースコミットの木を直接読み出して比較する。ベース側 `sheer.lock` が参照する旧 `git` 依存の事前キャッシュ取得には **`sheer fetch --git-base <ref>`** を使用する）。
 
 - **推移的契約弱化検出**: `requires` / `ensures` / `invariant` / `where` / `@idempotent` の実効契約差分（参照する純粋ヘルパおよび `const` を両側独立展開、引数は位置照合し 2 引数以上の名前変更は `P0`、型／効果行変数は位置アルファ正規化）を L2 SMT ソルバ（既定 Z3、`--solver` で cvc5 等へ切替可）で比較する。弱化を検出すると **具体的な反例入力（Witness Inputs）** を生成し、参照インタプリタによる**実機再実行ゲート**で再現性を確認する（未確認 `unconfirmed` Witness および `unknown`/タイムアウトも抑圧せず `P0` として報告する）。
 - **P0（マージ遮断レベル）**:
-  - `sheer.toml` の `[layers]` 変更
+  - `sheer.toml` の汎用 `[layers.<name>]` 定義変更、レイヤー構成の有効／無効切替、およびモジュールの所属レイヤー移動（`SHR-DIFF-P0-LAYERS`）
+  - 外部依存の追加・**削除**・ソース／`rev`／コンテンツハッシュ／`[overrides]` 変更、およびパッケージ所有権移転（root ↔ 依存間・依存間でのモジュール所有権移動。移転先との実効契約・意味差分も継続比較）（`SHR-DIFF-P0-DEPS`）
+  - 上記のパッケージレベル P0（`SHR-DIFF-P0-LAYERS` / `SHR-DIFF-P0-DEPS`）は、単一ファイル指定（`OnlyModules` フィルタ）であっても決して抑止されない
   - 公開関数・`actor`・`impl` の効果行拡大（`+Db`, `+Net`, `+stateful` 等）
   - `@sealed` 効果の本番 `impl`（およびロード済み非 `std` ソース全体にわたる推移的ヘルパ・`const`・型定義）の追加・変更
   - `pub` 関数／メソッドの `requires` 強化・`ensures` 弱化・`@idempotent` 削除、`actor` `invariant` 弱化
@@ -307,18 +310,22 @@ with { Clock: fixedClock, Db: memDb } {
   - 公開関数の効果行縮小（認可チェックや監査ログ呼び出しのサイレント脱落を検知）
   - 非純粋（効果行が空でない）新規 `pub` 関数の追加
 
-### 6.3 `sheer verify`（L2 増分 SMT-LIB2 ＋ L3 組み込みモデル検査）と `sheer doc` / `sheer spec`
+### 6.3 `sheer check`・`sheer verify`（L2 増分 SMT-LIB2 ＋ L3 内蔵モデル検査）・`sheer doc` / `sheer spec`
 
+- **検証集合 ＝ リンク集合（`LinkedModules`）とオフライン原則**:
+  コンパイラおよび検証コマンド（`check` / `verify` / `build` / `run` / `test` / `doc` / `spec` / `diff`）はすべて完全オフラインで動作し（`--locked` で `sheer.lock` の厳密一致を要求可能）、ルートパッケージおよびそこから到達可能な依存モジュール集合 **`LinkedModules`** を、既定 `sheer verify`（L2）・参照インタプリタ・コード生成の 3 者で単一の正本として共有する。未到達の依存モジュールはリンクも初期化もされず、到達可能な依存モジュールの L2 契約・`const` 初期化子 AoRTE・`where`・`impl` 行動部分型は既定で完全証明される。
 - **L2（単一外部 SMT ソルバ・増分 SMT-LIB2・fail-closed）**:
-  TCB 最小化のため証明ロジックを二重化する本格的な内蔵ソルバは持たず、最小限の定数畳み込み以外は標準 SMT-LIB2 経由で**単一の外部 SMT ソルバ**（既定 `z3`、`--solver` / `--solver-path` で `cvc5` 等へ差し替え可能）へ 1 本化する。1 セッションのインクリメンタル実行（`(push)` / `(pop)`、VC ごとのタイムアウトおよび `(error ...)`・`stderr` 検出時の fail-closed 自動再起動）により以下を検証する:
+  TCB 最小化のため証明ロジックを二重化する本格的な内蔵ソルバは持たず、最小限の定数畳み込み以外は標準 SMT-LIB2 経由で**単一の外部 SMT ソルバ**（既定 `z3`、`--solver` / `--solver-path` で `cvc5` 等へ差し替え可能）へ 1 本化する。1 セッションのインクリメンタル実行（`(push)` / `(pop)`、VC ごとのタイムアウトおよび `(error ...)`・`stderr` 検出時の fail-closed 自動再起動）により、`LinkedModules` 全体（`--verify-all` 指定時は未到達依存モジュールも含む全体）に対して以下を検証する:
   - **`VC-VACUITY`**: 関数／メソッド `requires`、`effect`/`interface` の `requires`・`ensures`、`actor` コンストラクタ `requires`＋初期 `invariant`、`type ... where` の充足可能性。
   - **契約・AoRTE・不変条件・行動部分型**: `VC-REQUIRES`（関数値として渡される名前付き関数の事前条件検査を含む）、`VC-ENSURES`（`result` / `old(...)`）、ループ `invariant` 帰納と `decreases` 停止性、`VC-AORTE`（整数オーバーフロー・ゼロ除算・配列境界・`const` 初期化子・`where` 述語本体）、`actor` 初期化および `@exclusive` 不変条件保存（呼び出し側では並行 `@exclusive` 呼び出しごとに不変条件を満たす新鮮な `(s_pre, s_post)` スナップショットでモデル化）、`impl` の `effect` 契約に対する行動部分型（位置照合）。
   - **純粋契約ヘルパ展開と量化子制限**: 契約内で呼ばれる純粋ヘルパおよび `const` は本体定義でインライン展開し、再帰（`SHR-VERIFY-CONTRACT-RECURSION`）やループ（`SHR-VERIFY-CONTRACT-LOOP`）は fail-closed 拒否する。量化子（`forall` / `exists`）本体は純粋述語（`effects {}`）でなければならず、代入・`mut` 引数・`mut self` メソッド呼び出し・`return`・`?` の使用は意味解析（`internal/sir`、`SHR-CONTRACT-IMPURE`）で禁止する。ドメインのない量化子も fail-closed 拒否する（`SHR-VERIFY-UNBOUNDED-QUANTIFIER`）。
   - **L2 静的証明の明示的境界**: 再帰関数の停止性およびコールスタック上限（`1024`、`SHR-TRAP-STACK-OVERFLOW`）、実行ステップ上限（`SHR-TRAP-STEP-LIMIT`）、キャンセル、ならびに単一呼び出しを跨ぐ `> MaxInt32` 物理メモリ確保超過は、実行時安全チェックとして強制される（L2 静的証明対象外）。`unknown`・タイムアウト・ソルバエラー・ソルバ未検出はいずれも常に失敗（fail-closed）とする。
 - **L3（組み込み有界明示状態モデル検査 ＋ 任意 TLA+ 出力）**:
-  Quint (TLC) / Node.js / JVM への必須外部依存を排し、`effects {}` な **`@exclusive` アクター遷移のみ**を Sheer 内蔵の有界明示状態モデル検査器が **参照インタプリタと同一の意味論**で探索する（アクション `requires` は本体実行前に分離評価し、本体内ヘルパの契約違反とアクション無効化を混同しない）。非 `@exclusive` オーケストレーション・非有界な外部効果ドメイン・非有界引数ドメイン・状態上限・ステップ上限・キャンセル・未対応アクター形状は黙って切り詰めず、`degraded_to_l2_unbounded_effect_domain` / `degraded_to_l2_non_exclusive_orchestration` / `degraded_to_l2_unbounded_domain` / `degraded_to_l2_bound_cap` / `degraded_to_l2_step_limit` / `degraded_to_l2_cancelled` / `degraded_to_l2_unsupported_actor_shape` として正直に報告する。高度な時相論理検証のために外部モデル検査器を併用したい場合は、任意オプション **`sheer verify --emit-tla <dir>`** により（Quint 経由の再変換を避けて）非規範的な TLA+（`.tla` / `.cfg`）を直接出力できる。
-- **`sheer doc` / `sheer spec`（プロトコル中立な仕様抽出）**:
-  `@doc`・`@why`・型定義・契約・効果グラフから、プロトコルに依存しない **Markdown API/仕様ドキュメント** と構造化 **`SpecGraph` JSON（`sheer.specgraph/v1`）** を出力する。`@sensitive` が付与された型・フィールド（`type` ラッパー内部型・全ジェネリック型引数・非公開フィールド・関数型／コールバックコンテナの変性・関数内ローカルフロー非依存の `.value()`／機密フィールド返却・`mut` 引数書き戻しを含む）が公開境界へ漏洩する場合は **`SHR-DOC-SENS-001`** で静的に遮断する（`domain`/`workflow` レイヤーの同一モジュール関連コンストラクタによる `S` / `Option<S>` / `Result<S, E>` 返却のみ例外許可）。公開契約式内の `@sensitive` フィールド参照／`.value()` は `SpecGraph` / Markdown 出力時に伏字化（`<redacted: @sensitive>`）する。OpenAPI 3.1・AsyncAPI・GraphQL 等の特定プロトコル成果物は、`SpecGraph` JSON を入力とする外部エコシステムツール（例: `sheer-openapi`）として分離する。
+  Quint (TLC) / Node.js / JVM への必須外部依存を排し、`effects {}` な **`@exclusive` アクター遷移のみ**を Sheer 内蔵の有界明示状態モデル検査器が **参照インタプリタと同一の意味論**で探索する（アクション `requires` は本体実行前に分離評価し、本体内ヘルパの契約違反とアクション無効化を混同しない）。既定ではルートパッケージのアクターを探索し、到達可能な依存パッケージ由来のアクターは黙って合格扱いにせず **`l3_skipped_dependency`** として明示報告する（依存アクターも探索する場合は **`--verify-deps`**、未到達含む全モジュール検証には **`--verify-all`**、L3 のスキップまたは縮退が残存した場合に fail-closed とするには **`--l3-strict`** を指定する）。非 `@exclusive` オーケストレーション・非有界な外部効果ドメイン・非有界引数ドメイン・状態上限・ステップ上限・キャンセル・未対応アクター形状は黙って切り詰めず、`degraded_to_l2_unbounded_effect_domain` / `degraded_to_l2_non_exclusive_orchestration` / `degraded_to_l2_unbounded_domain` / `degraded_to_l2_bound_cap` / `degraded_to_l2_step_limit` / `degraded_to_l2_cancelled` / `degraded_to_l2_unsupported_actor_shape` として正直に報告する。高度な時相論理検証のために外部モデル検査器を併用したい場合は、任意オプション **`sheer verify --emit-tla <dir>`** により（Quint 経由の再変換を避けて）非規範的な TLA+（`.tla` / `.cfg`）を直接出力できる。
+- **`sheer check` での `@sensitive` 公開境界常時強制と `sheer doc` / `sheer spec`**:
+  - `@sensitive` が付与された型・フィールド（`type` ラッパー内部型・全ジェネリック型引数・非公開フィールド・関数型／コールバックコンテナの変性・関数内ローカルフロー非依存の `.value()`／機密フィールド返却・`mut` 引数書き戻しを含む）の公開境界漏洩検査（**`SHR-DOC-SENS-001`**）は、`sheer doc` / `sheer spec` に留まらず意味解析フェーズ（`sheer check` / `sheer verify` / `sheer build` / `sheer run` / `sheer test`）で常時強制する。
+  - レイヤー定義で **`public_boundary = true`** が指定された層では、`pub` 関数・メソッド・`pub actor` コンストラクタの入力・出力双方で `@sensitive` を含む型を全面禁止する（コンストラクタ例外なし）。`public_boundary = false` の層および無レイヤーモードでは、外向き漏洩・非 `@sensitive` 公開フィールド・コールバック・汚染解析を引き続き遮断しつつ、同一モジュール関連コンストラクタによる `S` / `Option<S>` / `Result<S, E>` の返却を例外許可する。依存パッケージ自身に対しても、そのパッケージの `public_boundary` に基づく検査を常に適用する。
+  - `sheer doc` / `sheer spec`（`--include-deps` 対応）は、`@doc`・`@why`・型定義・契約・効果グラフ・レイヤー構成・依存メタデータから、プロトコルに依存しない **Markdown API/仕様ドキュメント** と構造化 **`SpecGraph` JSON（`sheer.specgraph/v2`）** を出力する。公開契約式内の `@sensitive` フィールド参照／`.value()` は `SpecGraph` / Markdown 出力時に伏字化（`<redacted: @sensitive>`）する。OpenAPI 3.1・AsyncAPI・GraphQL 等の特定プロトコル成果物は、`SpecGraph` JSON を入力とする外部エコシステムツール（例: `sheer-openapi`）として分離する。
 
 ---
 

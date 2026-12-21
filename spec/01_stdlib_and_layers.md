@@ -1,29 +1,30 @@
-# Sheer 階層標準ライブラリ & 3 層アーキテクチャ仕様
+# Sheer 階層標準ライブラリ・オプショナル汎用アーキテクチャレイヤー・分散外部パッケージ仕様
 
-> 本書は、Sheer の階層標準ライブラリ（`std.*`）名前空間設計、例外ルールゼロの 3 層依存マトリクス（`domain < workflow < service`）、`sheer.toml` の `[layers]` スキーマ、および言語コアと業務ドメインパッケージの境界を定義する。
+> 本書は、Sheer の階層標準ライブラリ（`std.*`）名前空間設計、オプショナルかつ自由名の汎用アーキテクチャレイヤー仕様（案 A、`sheer.toml` `[layers.<name>]`）、中央レジストリなしの分散外部パッケージ管理仕様（`[dependencies]` / `[overrides]` / 条件付き `sheer.lock`）、および最小言語コアと純粋 Sheer パッケージ・外部ツールの境界を定義する。
+> 本仕様は完全にバックエンド非依存であり、特定のホスト言語・ツールチェインを前提としない。
 
 ---
 
 ## 1. 階層標準ライブラリ（`std.*`）設計方針
 
-Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP を単一の `std.os` に混在させる構成）を採用せず、**Java 等にならった明確な階層名前空間**で責務と副作用レベルを分離する。
+Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP を単一の `std.os` に混在させる構成）を採用せず、**責務と副作用レベルを明確に分離した階層名前空間**を提供する。
 
-この階層構造により、**「どの名前空間がどのレイヤーからインポート可能か」を例外ルールゼロの接頭辞規則だけで表現**できる。
+この階層構造により、任意の `[layers.<name>]` 定義において「どの標準名前空間・効果をどの層へ許可するか」を例外ルールゼロの接頭辞パターン（`std.text.*`、`std.time.clock.*`、`std.os.*` 等）だけで表現できる。
 
 ### 1.1 標準パッケージ階層一覧
 
-| 階層区分 | 名前空間 | 主な提供要素 | 副作用の性質 | 許可レイヤー下限 |
-|---|---|---|---|---|
-| **純粋ユーティリティ** | `std.text.*` | 文字列操作・正規化・フォーマット補助 | 純粋（`effects {}`） | `domain` |
-| **純粋ユーティリティ** | `std.collections.*` | `List` / `Map` / `Set` 拡張アルゴリズム・ソート・検索 | 純粋（`effects {}`） | `domain` |
-| **純粋ユーティリティ** | `std.encoding.*` | JSON・Base64・Hex・UTF-8 エンコード／デコード | 純粋（`effects {}`） | `domain` |
-| **決定論モック可能ポート** | `std.time.clock` | `Clock` 効果（現在時刻取得等） | スコープ付き効果（テスト時は固定値モック可） | `workflow` |
-| **決定論モック可能ポート** | `std.random` | `Random` 効果（乱数・トークン生成等） | スコープ付き効果（テスト時はシード固定可） | `workflow` |
-| **OS 境界ルート効果** | `std.os.env` | `Env` 効果（環境変数参照） | OS ルート効果（`main()` 宣言分のみ供給） | `service` |
-| **OS 境界ルート効果** | `std.os.io` | `Stdio` 効果（標準入出力・標準エラー出力） | OS ルート効果（`main()` 宣言分のみ供給） | `service` |
-| **OS 境界ルート効果** | `std.os.fs` | `Fs` 効果（ファイルシステム操作） | OS ルート効果（`main()` 宣言分のみ供給） | `service` |
-| **OS 境界ルート効果** | `std.os.net` | `Net` 効果（TCP / TLS 等の低位ネットワーク I/O） | OS ルート効果（`main()` 宣言分のみ供給） | `service` |
-| **高位プロトコル標準パッケージ** | `std.net.http` | `Http` 効果、`HttpRequest`、`HttpResponse`、`HttpServer` | `std.os.net.Net` 上に構築された標準アダプタ（`main()` で `with { Http: HttpServer.default() }` 結線） | `service` |
+| 階層区分 | 名前空間 | 主な提供要素 | 副作用カテゴリ / 効果 |
+|---|---|---|---|
+| **純粋ユーティリティ** | `std.text.*` | 文字列操作・正規化・フォーマット補助 | 純粋（`effects {}`） |
+| **純粋ユーティリティ** | `std.collections.*` | `List` / `Map` / `Set` 拡張アルゴリズム・ソート・検索 | 純粋（`effects {}`） |
+| **純粋ユーティリティ** | `std.encoding.*` | JSON・Base64・Hex・UTF-8 エンコード／デコード | 純粋（`effects {}`） |
+| **決定論モック可能ポート** | `std.time.clock` | `Clock` 効果（現在時刻取得等） | スコープ付きポート効果（`Clock`、テスト時は固定値モック可） |
+| **決定論モック可能ポート** | `std.random` | `Random` 効果（乱数・トークン生成等） | スコープ付きポート効果（`Random`、テスト時はシード固定可） |
+| **OS 境界ルート効果** | `std.os.env` | `Env` 効果（環境変数参照） | OS ルート効果（`Env`、`main()` 宣言分のみ供給） |
+| **OS 境界ルート効果** | `std.os.io` | `Stdio` 効果（標準入出力・標準エラー出力） | OS ルート効果（`Stdio`、`main()` 宣言分のみ供給） |
+| **OS 境界ルート効果** | `std.os.fs` | `Fs` 効果（ファイルシステム操作） | OS ルート効果（`Fs`、`main()` 宣言分のみ供給） |
+| **OS 境界ルート効果** | `std.os.net` | `Net` 効果（TCP / TLS 等の低位ネットワーク I/O） | OS ルート効果（`Net`、`main()` 宣言分のみ供給） |
+| **高位プロトコル標準パッケージ** | `std.net.http` | `Http` 効果、`HttpRequest`、`HttpResponse`、`HttpServer` | 高位標準効果（`Http`、`std.os.net.Net` 上の標準アダプタ、`main()` で `with { Http: HttpServer.default() }` 結線） |
 
 ### 1.2 `std.os.*` と `std.net.http` の分離理由
 
@@ -32,44 +33,77 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 
 ---
 
-## 2. 3 層アーキテクチャと依存マトリクス（例外ルールゼロ）
+## 2. オプショナル＆自由名の汎用アーキテクチャレイヤー仕様（案 A）
 
-Sheer の標準 3 層鎖は厳格な全順序 **`domain < workflow < service`** をなす。各モジュールは必ず 1 つのレイヤーに所属し、**同一または下位レイヤーのモジュールのみ**をインポートできる。
+Sheer は特定の固定レイヤー名（`domain` / `workflow` / `service` 等）をコンパイラへハードコードしない。小規模 CLI・スクリプト・純粋ライブラリはレイヤー定義なしで即座に書け、アーキテクチャ境界を強制したいプロジェクトでは `sheer.toml` に任意名の `[layers.<name>]` DAG を宣言できる。モジュールのレイヤー所属は `.sheer` 内の自己申告を禁止し、**パッケージルートの `sheer.toml` のみで一元決定**する。
 
-### 2.1 レイヤー別許可マトリクス
+### 2.1 厳格な TOML v1.0 サブセットと閉じたテーブルホワイトリスト
 
-| 機能 / インポート対象 | `domain` | `workflow` | `service` |
-|---|:---:|:---:|:---:|
-| `struct` / `enum` / `type ... where ...` / `interface` / 純粋 `fn` (`effects {}`) | 許可 | 許可 | 許可 |
-| `domain` レイヤー内モジュールのインポート | 許可 | 許可 | 許可 |
-| `std.text.*`, `std.collections.*`, `std.encoding.*` | 許可 | 許可 | 許可 |
-| 純粋 Sheer ドメインパッケージ（`Money`, `Decimal`, `Timestamp` 等） | 許可 | 許可 | 許可 |
-| `workflow` レイヤー内モジュールのインポート | 禁止 | 許可 | 許可 |
-| 業務 `effect` 宣言、`actor`、`@exclusive`、`stateful` | 禁止 | 許可 | 許可 |
-| `suspends`、`.await`、`task scope` / `spawn` | 禁止 | 許可 | 許可 |
-| 業務効果・ポート効果に対する `with` 束縛 | 禁止 | 許可 | 許可 |
-| `std.time.clock` (`Clock`), `std.random` (`Random`) | 禁止 | 許可 | 許可 |
-| `service` レイヤー内モジュールのインポート | 禁止 | 禁止 | 許可 |
-| `std.os.env`, `std.os.io`, `std.os.fs`, `std.os.net` | 禁止 | 禁止 | 許可 |
-| `std.net.http` (`Http`, `HttpServer` 等) | 禁止 | 禁止 | 許可 |
-| 外部インフラドライバ（`ext.*`）およびアダプタ `impl`（例: `impl Db for PgPool effects { Net }`） | 禁止 | 禁止 | 許可 |
-| 本番 `with` 結線・`pub fn main()` | 禁止 | 禁止 | 許可 |
+マニフェストの誤記による制約のサイレント無効化を根絶するため、`sheer.toml` は以下の厳格な TOML v1.0 サブセットおよび閉じたホワイトリストで解析する。
 
-> [!NOTE]
-> 上記マトリクスは名前空間単位で完全に閉じるため、特定の型だけ例外的に許可・禁止する特別ルールは存在しない。レイヤー違反はコンパイルエラー（`SHR-LAYER-VIOLATION`）となる。
+- **字句・構文規則（違反は `SHR-MANIFEST-SYNTAX`）**:
+  - UTF-8 のみ（UTF-8 BOM `0xEF 0xBB 0xBF` は拒否）。
+  - 改行は `\n` または `\r\n` のみ（単独 `\r` は拒否）。
+  - ドット区切りキー（`a.b = 1`）、テーブル外のトップレベルキー、重複キー、重複テーブル、およびインラインテーブルとサブテーブルの併用（例: `[dependencies] foo = {...}` と `[dependencies.foo]` の混在）を禁止する。
+- **閉じた許可テーブル一覧**:
+  - `[package]`（必須: `name`, `version`, `edition`）
+  - `[dependencies]` / `[dependencies.<alias>]`（任意）
+  - `[overrides]` / `[overrides.<ns>]`（任意、**ルートパッケージのみ**）
+  - `[layers.<name>]`（0 個以上）
+- **未知テーブル／未知キーの fail-closed 拒否**:
+  - `[layer]`、`[layer.domain]`、`[dependency]`、`[dev-dependencies]` 等の未知テーブル、および各許可テーブル内の未知キーはすべて `SHR-MANIFEST-SYNTAX` で即座に拒否する。
+- **旧フラット `[layers]` の移行診断**:
+  - 旧ドラフトのフラット `[layers]`（例: `domain = [...]`）および空の `[layers]` テーブルは、専用メッセージ付きの **`SHR-MANIFEST-LAYER`** で fail-closed 拒否し、`[layers.<name>]` サブテーブル記法への移行方法または省略による無レイヤー化を案内する。
 
-### 2.2 `@test` ファイル（`*_test.sheer`）のレイヤーと隔離規則
+### 2.2 無レイヤーモード（Unlayered Mode）
 
-- `*_test.sheer` は対応する対象モジュールと同等以上の権限でモック `impl` および `with` を記述できるが、**本番ファイル（`*.sheer`）から `*_test.sheer` をインポートすることは禁止**される。
-- `@test` 関数の既定効果は **`effects { suspends, stateful }`** であり、たとえ `service` 層のテストであっても、明示的な `with { ... }` モックなしに `std.os.*`・`std.time.clock.Clock`・`std.random.Random` を呼び出すことはできない。
+`sheer.toml` に `[layers.<name>]` サブテーブルを 1 つも記述しないパッケージ、および `sheer.toml` なしの単一 `.sheer` ファイルは**無レイヤーモード**となる。
 
----
+- **自由なモジュール構成**: パッケージ内モジュール間のインポート、`std.*`、直接宣言した外部依存、効果宣言、`actor`、`pub fn main()` にレイヤー制限は課されない。
+- **言語安全性不変条件はすべて常時有効**: 効果行検証、`uses(...)` 来歴追跡、盲目的シャドーイングの `@why` 要求、`@sealed`、`main()` 未束縛効果検査（`SHR-CHK-MAIN-UNHANDLED`）、MVS 非重複 `mut`、`Task<T>` 非流出、Leaf-Only `@exclusive`、契約検証、`SHR-LAYER-TEST-IMPORT`、`@test` 隔離、`SHR-TEST-CALL`、および依存 `main()` 実行禁止（`SHR-RUN-DEP-MAIN`）は無レイヤー時でも一切緩まない。
+- **`@sensitive` 公開境界検査（`SHR-DOC-SENS-001`）**: `sheer check` 以降すべてのフェーズで常時有効となる。無レイヤーモードでは **`public_boundary = false`** として扱われ、外向き漏洩・非 `@sensitive` 公開フィールド・コールバックコンテナ・汚染解析を引き続き遮断しつつ、コンストラクタや検証関数での機微ラッパー型生成（`S` / `Option<S>` / `Result<S, E>` の返却）を妨げない。
 
-## 3. `sheer.toml` の `[layers]` スキーマ
+### 2.3 `[layers.<name>]` スキーマと検証規則
 
-モジュールのレイヤー所属はソースコード内のアノテーションによる自己申告を禁止し、パッケージルートの **`sheer.toml`** で一元管理する。
+1 個以上の `[layers.<name>]` サブテーブルが存在する場合、パッケージは**レイヤー構成モード**となる。層名 `<name>` は `^[a-z][a-z0-9_]*$` を満たさなければならない。
 
-### 3.1 マニフェスト例
+| キー | 型・既定値 | 検証規則・意味論 |
+|---|---|---|
+| `paths` | `[]String`（**必須・非空**） | パッケージ相対 glob（`**`, `*`, `?`）。パッケージ内のすべての本番 `.sheer` ファイルは**ちょうど 1 層**に一致しなければならない（0 件または 2 層以上への重複一致は `SHR-MANIFEST-LAYER`）。 |
+| `depends_on` | `[]String`（既定 `[]`） | 同一パッケージ内で直接参照可能な他層名リスト（**非推移的**。自層内参照は常時許可）。未定義層・自己参照・循環依存（非 DAG）は `SHR-MANIFEST-LAYER`。 |
+| `allow_std` | `[]String`（既定 `[]`） | 当該パッケージから**直接**参照可能な `std.*` パターン（`"*"`、完全一致 `"std.time.clock"`、接頭辞 `"std.text.*"`）。未知の `std.*` パターンは `SHR-MANIFEST-LAYER`。 |
+| `allow_deps` | `[]String`（既定 `[]`） | 直接参照可能な `[dependencies]` エイリアス（`"*"` または `<alias>`）。未宣言エイリアスは `SHR-MANIFEST-LAYER`。 |
+| `allow_effects` | `[]String`（既定 `[]` ＝ 純粋） | 許可する効果パターン: `"*"`、`"suspends"`、`"stateful"`、`"self.*"`、`"self.<pat>"`、`"std.<pat>"`、`"<alias>.<pat>"`。依存パッケージの効果は必ず当該パッケージの `[dependencies]` に宣言したローカル `<alias>` で記述しなければならず、未宣言エイリアスや正規パッケージ名の直書きは `SHR-MANIFEST-LAYER` で拒否し、照合時に正規名前空間へ解決する。 |
+| `allow_effect_decls` | `Bool`（既定: `allow_effects` に `"*"` または `"self.*"` を含むとき `true`、それ以外は `false`） | 当該層内での `effect` 宣言の許可。明示的に `true` を指定する場合は、`allow_effects` に 1 つ以上の名前付き効果パターンを含めなければならない（`SHR-MANIFEST-LAYER`）。 |
+| `allow_actors` | `Bool`（既定 `false`） | `actor` 宣言・構築およびアクター型（`SymActor`）の使用許可。 |
+| `allow_main` | `Bool`（既定 `false`） | `pub fn main()` 宣言の許可。 |
+| `public_boundary` | `Bool`（`allow_main = true` なら**明示指定必須**、それ以外は既定 `false`） | `true` の層では、`pub` 関数・メソッド・`pub actor` コンストラクタの**入力・出力双方**で `@sensitive` を含む型を全面禁止する（コンストラクタ例外なし）。`allow_main = true` で省略した場合は `SHR-MANIFEST-LAYER`。 |
+
+### 2.4 使用ベース（Use-Based）の強制・テスト例外・依存パッケージ層
+
+`import` 文のみを検査する表層的なチェックでは、戻り値経由のメソッド呼び出し（`h.purge()`）や関数値の受け渡し（`Job { run: adapters.fetch }`）によって純粋性や層境界が迂回されうる。そのため Sheer は、意味解析の解決済み表現上で以下の**使用ベース強制**（違反時は `SHR-LAYER-VIOLATION`）を行う。
+
+- **検査対象**:
+  - 宣言（`effect` / `actor` / `pub fn main()`）、`import` 文、修飾型注釈
+  - 関数・メソッド呼び出し先（`CallTargets`）および関数値参照（`FnRefSigs`）
+  - 構造体・アクターのフィールド参照（`RefStructField` / `RefActorCtorParam`）および構造体リテラル（`StructLit`）
+  - `with` 束縛のハンドラ実装（`WithBindingImpls`。派生ハンドルや Mode B 引数束縛の場合は結線エッジ `WiringEdges` の束縛対象効果を検査）
+  - 関数シグネチャの効果行（`FnSig.Effects`）、`impl` の背景効果（`ImplRecord.BackgroundEffects`）、全式の効果（`ExprEffects`）、全式およびローカル束縛の型（`ExprTypes` / `LetTypes`）中に現れる `FnType` 効果行、引数・派生ハンドル来歴効果（`AtomUses`）、およびアクター型（`SymActor`）の使用
+- **効果行変数 `AtomRowVar`（`<effects E>`）の扱い**: 行変数 `E` 自体は純粋層を含むすべての層で常に許可される。具体的な効果行は呼び出し地点の層で `allow_effects` に対して検査される。
+- **推移的依存経由の不透明値例外**: 直接依存の公開 API から返された推移的依存パッケージの型を受け渡すこと自体は `allow_deps` 違反とせず、その上での呼び出し・効果・アクター利用に対して `allow_effects` および `allow_actors` を検査する。
+- **依存パッケージ内部の純粋 `std.*` 実装詳細の非結合**: `allow_std` は当該パッケージのソースコードからの直接参照のみを検査する。許可された依存パッケージの内部が `std.text.*` や `std.collections.*` 等の純粋標準ライブラリを使っていても、呼び出し元の層に不要な `allow_std` 結合を要求しない。
+- **テスト規則（インライン `@test` および `*_test.sheer`）**:
+  - `*_test.sheer` および本番ファイル内のインライン `@test fn` の本体・効果行は、所属層のレイヤー制限対象外とする（テスト用モック `impl` や `with` 結線を自由に記述できる）。ただし `@test` 関数の既定効果は `effects { suspends, stateful }`（OS 効果ゼロ）であり、モックなしの外部効果呼び出しは型エラーで遮断される。
+  - 非 `@test` コードからの `@test` 関数呼び出しおよび関数値参照は **`SHR-TEST-CALL`** で禁止する。
+  - 本番ファイル（`*.sheer`）からの `*_test.sheer` インポートは **`SHR-LAYER-TEST-IMPORT`** で禁止する。
+- **依存パッケージ自身のレイヤーと `public_boundary`**: 各依存パッケージに定義された `[layers.<name>]` および各層の `public_boundary` に基づく `@sensitive` 検査は、その依存パッケージ自身のコードに対して常に実行される。
+- **PR 監査での P0 保護**: `[layers.<name>]` の変更、レイヤー構成の有効／無効切替、モジュールの所属レイヤー移動はいずれも `sheer diff --fail-on-weaken` において **P0（`SHR-DIFF-P0-LAYERS`）** として検出され、単一ファイル指定（`OnlyModules` フィルタ）でも抑止されない。
+
+### 2.5 構成レシピ集
+
+#### レシピ 1: クラシック 3 層構成（`domain` / `workflow` / `service`）
+
+従来の 3 層アーキテクチャは、コンパイラ側の固定層名ハードコードなしで以下のように記述できる。
 
 ```toml
 [package]
@@ -77,22 +111,202 @@ name = "acme-order-api"
 version = "0.1.0"
 edition = "2026"
 
-[layers]
-domain = ["src/domain/**"]
-workflow = ["src/workflow/**"]
-service = ["src/service/**"]
+[dependencies]
+ext = { path = "packages/ext" }
+
+[layers.domain]
+paths = ["src/domain/**"]
+allow_std = ["std.text.*", "std.collections.*", "std.encoding.*"]
+allow_effects = []
+
+[layers.workflow]
+paths = ["src/workflow/**"]
+depends_on = ["domain"]
+allow_std = ["std.text.*", "std.collections.*", "std.encoding.*", "std.time.clock.*", "std.random.*"]
+allow_effects = ["suspends", "stateful", "self.*", "std.time.clock.*", "std.random.*"]
+allow_actors = true
+
+[layers.service]
+paths = ["src/service/**"]
+depends_on = ["domain", "workflow"]
+allow_std = ["*"]
+allow_deps = ["*"]
+allow_effects = ["*"]
+allow_actors = true
+allow_main = true
+public_boundary = true
 ```
 
-### 3.2 スキーマ・検証ルール
+#### レシピ 2: 4 層 CLI / GUI MVC 構成（`model` / `state` / `view` / `controller`）
 
-1. **既定マッピング**: `[layers]` 内の各キーが省略された場合、それぞれ `src/domain/**`、`src/workflow/**`、`src/service/**` が既定値となる。
-2. **網羅性と一意性**: パッケージ内のすべての本番 `.sheer` ファイルは、`domain`・`workflow`・`service` のいずれか **ちょうど 1 つ** の glob パターンに一致しなければならない（未分類または複数一致はマニフェストエラー `SHR-MANIFEST-LAYER`）。
-3. **PR 監査での P0 保護**: `sheer.toml` の `[layers]` に対するいかなる変更（パターン追加・削除・境界移動）も、`sheer diff --fail-on-weaken` において **P0（最優先監査対象）** として検出される。これにより、`domain` ファイルを黙って `service` へ移して制約を回避する抜け道を防ぐ。
-4. **コヒーレンス（パッケージ単位の孤児規則）**: `impl TraitOrEffect for Type` の正当性判定は `sheer.toml` で定義されるパッケージを単位として行われる。
+状態管理（`actor`）・描画（`view`）・入出力／エントリポイント（`controller`）を分離する 4 層 DAG 構成の例を示す（`depends_on` は非推移的であるため、直接参照する全下位層を明示する）。
+
+```toml
+[package]
+name = "acme-desktop-editor"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+ui = { path = "packages/ui" }
+
+[layers.model]
+paths = ["src/model/**"]
+allow_std = ["std.text.*", "std.collections.*", "std.encoding.*"]
+allow_effects = []
+
+[layers.state]
+paths = ["src/state/**"]
+depends_on = ["model"]
+allow_std = ["std.text.*", "std.collections.*"]
+allow_effects = ["stateful"]
+allow_actors = true
+
+[layers.view]
+paths = ["src/view/**"]
+depends_on = ["model", "state"]
+allow_std = ["std.text.*", "std.collections.*"]
+allow_deps = ["ui"]
+allow_effects = ["stateful", "ui.*"]
+allow_actors = true
+
+[layers.controller]
+paths = ["src/controller/**"]
+depends_on = ["model", "state", "view"]
+allow_std = ["*"]
+allow_deps = ["*"]
+allow_effects = ["*"]
+allow_actors = true
+allow_main = true
+public_boundary = true
+```
 
 ---
 
-## 4. 最小言語コアと業務ドメインパッケージの境界
+## 3. レジストリなし分散外部パッケージ管理仕様
+
+Sheer は中央集権パッケージレジストリを前提とせず、**相対 `path` 依存**と**厳格固定 `git` 依存**による分散外部パッケージ管理を採用する。
+
+### 3.1 `[dependencies]` とルート専用 `[overrides]`
+
+```toml
+[package]
+name = "acme-order-api"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+ext   = { path = "packages/ext" }
+money = { git = "https://github.com/acme/sheer-money", tag = "v0.2.0", package = "acme-money" }
+pg    = { git = "https://github.com/acme/drivers", rev = "0123456789abcdef0123456789abcdef01234567", subdir = "postgres", package = "acme-pg" }
+
+[overrides]
+acme_json = { git = "https://github.com/acme/json", tag = "v1.0.1" }
+```
+
+- **依存指定の排他規則（違反は `SHR-MANIFEST-DEP`）**:
+  - 各依存エントリは **`path`**（マニフェストからの相対パス）**XOR** **`git`**（リポジトリ URL）のいずれか一方のみを指定する。
+  - `git` 依存では **`tag`** **XOR** **40 桁小文字 16 進 `rev`** のいずれか一方を必須とする。可変な **`branch` 指定は禁止**する。
+  - 任意の補助キーとして `subdir`（リポジトリ内の相対サブディレクトリ）および `package`（期待される対象パッケージ名の一致検証）を指定できる。
+  - **`[dev-dependencies]` は採用しない**（本番・テスト間で単一のパッケージグラフと `impl` コヒーレンスを保つため、`SHR-MANIFEST-SYNTAX` で拒否する）。
+- **ルート専用 `[overrides]`**:
+  - 推移的依存で同一パッケージの異なるソース／リビジョンが衝突した場合（ダイアモンド依存）、**ルートパッケージの `sheer.toml` のみ** `[overrides]` で正規パッケージ識別子 `<ns>` ごとの単一ソースを指定できる。
+  - 依存パッケージ内に記述された `[overrides]` は拒否する。
+  - 依存グラフに一度も現れない未使用の `[overrides]`（dead override）は **`SHR-MANIFEST-DEP`** で拒否する。
+  - `[overrides]` の追加・削除・変更は `sheer diff --fail-on-weaken` で **P0（`SHR-DIFF-P0-DEPS`）** として報告される。
+- **依存内 `sheer.lock` の無視**: 依存パッケージ側に同梱された `sheer.lock` は常に無視し、ルートパッケージの `sheer.lock` のみを単一の権威とする。
+
+### 3.2 正規パッケージ識別子・名前空間・可視性・コヒーレンス・ネスト境界
+
+- **正規パッケージ識別子 `<ns>`**:
+  - パッケージの `[package].name` から `ns = replace(name, "-", "_")` により一意な識別子を導出する。
+  - `std`、`await`、15 ハード予約語、および `spec/keywords.toml` に定義された 20 廃止語は、パッケージ正規識別子および依存エイリアスとして使用できない（`SHR-PKG-NAMESPACE`）。
+- **自己エイリアスの禁止**:
+  - ルートおよび全依存パッケージにおいて、`[dependencies]` のエイリアス名が自身の `ns(P)` または自パッケージ内モジュールの先頭セグメントと衝突することを禁止する（`SHR-PKG-NAMESPACE`）。
+- **依存パッケージのモジュール名前空間規則**:
+  - 非ルート依存パッケージ（および `sheer check --as-dependency` 指定時のルートパッケージ）内のすべての `.sheer` ファイルは、`module <ns>` または `module <ns>.<rest>` で始まらなければならない（`SHR-PKG-NAMESPACE`）。
+- **直接依存可視性（`SHR-PKG-VISIBILITY`）**:
+  - パッケージ $P$ は自身の `[dependencies]` に直接宣言した `<alias>` 経由でのみ外部依存モジュールを参照できる。推移的依存の直接参照や、宣言エイリアスを経由しない正規名での迂回参照は **`SHR-PKG-VISIBILITY`** で拒否する。
+- **グローバル `<ns>` 一意性と `impl` コヒーレンス（`SHR-PKG-CONFLICT`）**:
+  - 1 つのビルド全体を通じて、正規パッケージ識別子 `<ns>` ごとに高々 1 つのパッケージインスタンスのみ存在する。異なるソース・リビジョン・サブディレクトリが同一 `<ns>` へ衝突した場合は **`SHR-PKG-CONFLICT`** で fail-closed とする（ルートの `[overrides]` により単一化可能）。この不変条件により、ビルド全体のパッケージ孤児規則と `(TraitOrEffect, Type)` 一意性（`SHR-IMPL-DUPLICATE`）が保証される。
+- **`git` 依存内の相対 `path` 依存（モノレポ規則）**:
+  - `git` 依存 `(url, rev, subdir)` 内の相対 `path` 依存は、正規化後のパスが当該 Git リポジトリルート内に留まる場合のみ許可する（リポジトリ外への脱出は **`SHR-PKG-URL`**）。
+  - 解決後は同一の `(url, rev, normalizedSubdir)` を同一性とする独立した `[[package]]` エントリとして扱い、自身の `content_hash` と親パッケージからの由来メタデータ（`via_parent` / `via_path` 等、オフライン検証時は `requested_refs` ではなく親由来として照合）を記録する。
+- **ネストされた `sheer.toml` 境界と `SHR-PKG-UNREFERENCED-NESTED`**:
+  - パッケージのソース探索中にサブディレクトリ内で別の `sheer.toml` を検出した場合、そこを独立パッケージ境界とみなして親パッケージのソース収集対象から除外する。そのサブパッケージが親の `[dependencies]` から `path` 依存として参照されていない場合は **`SHR-PKG-UNREFERENCED-NESTED`** を報告し、意図しないソース除外や設定漏れを防ぐ。
+- **ローカル外部パッケージの統一**:
+  - 従来の `<root>/packages` 自動探索のような暗黙の特別扱いは廃止し、リポジトリ内の補助パッケージやドライバも通常の `sheer.toml` を備えた第一級 `path` 依存（例: `ext = { path = "packages/ext" }`）として明示宣言する。
+
+### 3.3 条件付き `sheer.lock` v1 スキーマと完全オフライン原則
+
+`sheer.lock` は `00_language_spec.md` が禁止する「証明・契約承認ロックファイル儀式」ではなく、**外部 `git` 依存のソース改ざんと非決定性を防ぐための純粋な条件付き依存ピン**である。
+
+- **条件付き必須規則**:
+  - 依存グラフに `git` 依存が **0 件**（ローカル単体または `path` 依存のみ）の場合、`sheer.lock` は不要である。ただし古い `sheer.lock` が残存している場合は **`SHR-PKG-LOCK-OUTDATED`** で fail-closed 拒否する。
+  - 依存グラフに `git` 依存が **1 件以上** 含まれる場合、ルートパッケージ直下の `sheer.lock`（スキーマ `version = 1`）が必須となる。
+- **`sheer.lock` v1 スキーマ**:
+  ```toml
+  version = 1
+
+  [[package]]
+  name = "acme_money"
+  source = "git"
+  url = "https://github.com/acme/sheer-money"
+  subdir = ""
+  requested_refs = ["tag:v0.2.0"]
+  rev = "0123456789abcdef0123456789abcdef01234567"
+  content_hash = "sha256:<64-hex-sha256>"
+  dependencies = []
+  ```
+  - `[[package]]` エントリは正規パッケージ識別子 `name`（`<ns>`）の昇順で決定的に整列する。`git` 依存内からの相対 `path` 依存は `requested_refs` に代えて親由来メタデータ（`via_parent` / `via_path`）を記録する。
+  - ローカル `path` 依存のコンテンツハッシュは `sheer.lock` へ書き込まない（日常のローカル編集で不要なロックファイル差分を発生させないため）。`path` 依存の変更は `sheer diff` 実行時にメモリ上のハッシュ比較で検出する。
+  - `sheer.lock` の検証は CRLF 改行を許容し、生バイト一致ではなく意味的等価性で行う。
+- **完全オフラインコンパイラと明示的ネットワークコマンド**:
+  - `sheer check` / `sheer verify` / `sheer build` / `sheer run` / `sheer test` / `sheer doc` / `sheer spec` / `sheer diff` はすべて**完全オフライン（ネットワークアクセスゼロ）**で動作する。`--locked` を指定すると `sheer.lock` とマニフェスト・ローカルキャッシュの厳格一致を要求する。
+  - ネットワーク通信を行うコマンドは **`sheer lock [dir]`**（`sheer.lock` の解決・書き出しと取得）および **`sheer fetch [--locked] [--git-base <ref>] [dir]`**（ロック済み依存のローカルキャッシュ取得）の 2 つのみに厳格限定する。
+  - 外部公開予定パッケージが依存先として正しくロード可能か（`module <ns>[.<rest>]` 規則等）を事前検証するため、**`sheer check --as-dependency`** を提供する。
+
+### 3.4 クロス OS パス衛生・単一読み込みハッシュ・並行キャッシュ整合性
+
+- **クロス OS パス衛生（`SHR-PKG-UNSAFE-FILE`）**:
+  Windows・Linux・macOS のいずれの環境でも安全かつ同一に展開・検証できるよう、パッケージ内のファイルパスについて以下を**全 OS 共通で一律拒否**する:
+  - 相対ローカルパスとして不正なパス（先頭 `/`、`..`、ドライブ文字等）
+  - 予約文字（`\` `:` `<` `>` `"` `|` `?` `*`、制御文字、セグメント末尾の `.` または空白）
+  - Windows 予約デバイス名（拡張子の有無を問わず `con`, `prn`, `aux`, `nul`, `com1`..`com9`, `lpt1`..`lpt9`）
+  - 大文字小文字を区別しない環境で衝突する同名ファイル群（case-folding collision）
+  - `sheer.toml` または `.sheer` 拡張子の大文字混在（`Sheer.toml`、`Foo.SHEER` 等）
+  - シンボリックリンクおよび Git サブモジュール
+- **単一読み込みバッファ＆改行正規化ハッシュ（`sheer-pkg-v1`）**:
+  - 各パッケージの `sheer.toml`（正規化前に単独 `\r` を拒否）と本番 `*.sheer`（依存パッケージの `*_test.sheer` はハッシュ計算およびロード双方から除外）を 1 回だけメモリへ読み込み、`\r\n` → `\n`（`.sheer` では単独 `\r` → `\n`）に正規化した単一の不変バッファに対して、長さ前置 SHA-256 による **`ComputePackageHash`（`sheer-pkg-v1`）** と構文／意味解析を同一バッファ上で実行する。
+  - これにより検証〜読み込み間の TOCTOU を排除し、Windows（`core.autocrlf=true`）と Linux / macOS の間で同一の `content_hash` が得られる。
+- **並行 `fetch` 排他ロックと破損キャッシュ修復**:
+  - リモート URL ごとの OS カーネル排他ファイルロックにより並行実行される `sheer fetch` / `sheer lock` を安全に直列化する。
+  - 既存キャッシュのコンテンツハッシュが一致していれば冪等に成功し、破損が検出された場合、`sheer fetch` / `sheer lock` は原子的に差し替え修復を行い、オフラインコマンドは **`SHR-PKG-HASH-MISMATCH`** で fail-closed 拒否する。
+
+### 3.5 堅牢化された Git 輸送・なりすましコミット防止・生オブジェクト抽出
+
+外部 `git` 依存の取得および `sheer diff --git-base <ref>` の比較基盤では、サプライチェーン改ざんと任意コード実行を防ぐため以下の規則を強制する。
+
+- **URL ホワイトリスト（`SHR-PKG-URL`）**:
+  - 許可スキームは `https://`（userinfo 全面禁止）、`ssh://`（パスワード禁止）、SCP 形式 `<user>@<host>:<path>`、および `file:///<abs>`（**空ホスト必須**、かつルートパッケージまたは純 `path` 依存連鎖からのみ許可）に限定する。
+  - 先頭 `-`、制御文字、パーセントエンコードされた制御文字（`%00`..`%1F`, `%7F`）、`?`、`#`、`http://`、`git://`、`ext::` はすべて拒否する。
+- **サブプロセス環境隔離と最小 Git バージョン**:
+  - 呼び出しプロセスから継承されたすべての `GIT_*` 環境変数を除去した上で、`LC_ALL=C`、`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、`GIT_ASKPASS=`、`SSH_ASKPASS=`、`GIT_CONFIG_NOSYSTEM=1`（システムレベルの Git 設定による挙動変化・フック介入を遮断）、および `GIT_ALLOW_PROTOCOL`（`https:ssh`、許可条件を満たす場合のみ `:file`、オフライン操作時は空）を明示設定する。
+  - コマンドライン引数へ `-c protocol.allow=never`、`-c core.sshCommand="ssh -o BatchMode=yes"`、`-c core.hooksPath=<Sheer管理の空ディレクトリ>`、`-c core.fsmonitor=false`、`-c submodule.recurse=false`、`-c transfer.fsckObjects=true`、`-c fetch.fsckObjects=true` を強制付与する。
+  - 最小サポート Git バージョンは **`Git 2.30+`**（`--end-of-options` 対応）とし、未満の環境では fail-closed で拒否する。
+- **なりすまし（Fork）コミット防止とタグ完全一致**:
+  - `ls-remote` の参照照合は `<oid>\t<refname>` の**完全一致**のみを採用する（タグは剥がし先 `refs/tags/<tag>^{}` を優先し、部分一致を禁止）。
+  - リモートミラーの取得は `fetch --prune --no-tags --no-recurse-submodules` により `+refs/heads/*:refs/heads/*` と `+refs/tags/*:refs/tags/*` のみを取り込み（`refs/pull/*` 等は取得しない）、`for-each-ref --contains=<sha40> --count=1 refs/heads refs/tags` が空の場合はフォーク経由のなりすましコミットや到達不能リビジョンとみなして **`SHR-PKG-UNREACHABLE-REV`** で fail-closed 拒否する。
+- **生 Git オブジェクト抽出（`git archive` 全面廃止）**:
+  - 外部 `git` 依存および `sheer diff --git-base <ref>` の双方で `git archive` を一切使用せず、`git --no-replace-objects rev-parse --verify --quiet --end-of-options <ref>^{commit}` で 40 桁コミット OID を確定した後、**`git --no-replace-objects ls-tree -r -z --full-tree <oid>`** と **`git --no-replace-objects cat-file --batch`** により生 blob を直接読み出す（`<oid> missing` は即エラー、16 MiB/ファイル・64 MiB/パッケージ・4,096 ファイル上限）。
+  - これにより `.gitattributes` の `export-ignore` による差分監査回避、`export-subst` によるハッシュ漂流、`filter=` / LFS 経由の任意コマンド実行、および `git replace` によるオブジェクト差し替えを構造的に根絶する。
+  - ツリーエントリの `120000`（シンボリックリンク）および `160000`（サブモジュール）は**使用対象パッケージディレクトリ内のみ** `SHR-PKG-UNSAFE-FILE` で拒否し、モノレポ他ディレクトリの無関係なシンボリックリンクによる誤爆を避ける。
+- **`sheer diff --git-base <ref>` の厳格境界**:
+  - `git --no-replace-objects rev-parse --show-prefix` でリポジトリ内のパッケージ位置を特定し、ベースコミットの木から対象パッケージおよびリポジトリ内相対 `path` 依存を直接読み出す（ワークツリーへのフォールバック禁止）。リポジトリ外へ出る `path` 依存は **`SHR-DIFF-GITBASE-OUTSIDE-REPO`** で fail-closed 拒否する。ベースコミットの `sheer.lock` が参照する旧 `git` 依存は **`sheer fetch --git-base <ref>`** で事前キャッシュできる。
+
+---
+
+## 4. 最小言語コアと業務ドメインパッケージ・外部ツールの境界
 
 Sheer は言語コア（コンパイラ・Prelude）を最小限の汎用プリミティブに保ち、業務ドメイン固有のデータ型や外部プロトコル変換器をコンパイラ組み込みにしない。
 
@@ -104,17 +318,17 @@ Sheer は言語コア（コンパイラ・Prelude）を最小限の汎用プリ�
 
 ### 4.2 純粋 Sheer パッケージとして提供するもの
 
-以下の業務ドメイン型は、`struct` / `type ... where ...` / `@sensitive` / 契約節（`requires` / `ensures`）を用いて**100% 純粋 Sheer（`effects {}`、`domain` レイヤー利用可能）**で実装される標準／拡張パッケージとして提供する。
+以下の業務ドメイン型は、`struct` / `type ... where ...` / `@sensitive` / 契約節（`requires` / `ensures`）を用いて**100% 純粋 Sheer（`effects {}`、純粋層から利用可能）**で実装される分散パッケージとして提供する。
 
 | パッケージ／型 | 表現方法（純粋 Sheer） | コア組み込みにしない理由 |
 |---|---|---|
 | `Money` / `Currency` | `struct` + 通貨一致 `requires` + 整数最小単位演算 | 丸め規則・通貨コード体系・為替要件は業務領域ごとに異なるため |
 | `Decimal` | 固定小数点 `struct` + オーバーフロー安全な純粋算術 | 精度・丸めモードをライブラリ側で明示選択できるようにするため |
-| `Timestamp` / `Duration` | `Int64` ベースの名目 `type` / `struct` + 範囲 `where` | 時刻「値」の純粋計算（`domain` 可）と時刻「取得」効果 `std.time.clock.Clock`（`workflow`+）を明確に分離するため |
-| `Uuid` | `Bytes` / `String` 精錬型 + `std.random.Random` 連携生成関数 | 生成効果（`workflow`+）と値表現・検証（`domain` 可）を分離するため |
-| `Secret<T, S>` | `@sensitive` 付き名目ラップ型 + 明示アンラップ境界 | ログ・API レスポンス漏洩防止規則（`SHR-DOC-SENS-001`）を汎用属性 `@sensitive` の合成として一貫実現するため |
+| `Timestamp` / `Duration` | `Int64` ベースの名目 `type` / `struct` + 範囲 `where` | 時刻「値」の純粋計算と時刻「取得」効果 `std.time.clock.Clock` を明確に分離するため |
+| `Uuid` | `Bytes` / `String` 精錬型 + `std.random.Random` 連携生成関数 | 生成効果と値表現・検証を分離するため |
+| `Secret<T, S>` | `@sensitive` 付き名目ラップ型 + 明示アンラップ境界 | ログ・公開境界漏洩防止規則（`SHR-DOC-SENS-001`）を汎用属性 `@sensitive` と `public_boundary` の合成として一貫実現するため |
 
 ### 4.3 外部エコシステムツールに分離するもの
 
-- **プロトコル特化仕様生成器**（例: `sheer-openapi` による OpenAPI 3.1 出力、`sheer-asyncapi` による AsyncAPI 出力、`sheer-graphql` による GraphQL スキーマ出力）はコンパイラ本体に含めず、言語コアの `sheer doc` / `sheer spec` が出力する **プロトコル中立な `SpecGraph` JSON** を消費する独立ツールとして提供する。
-- **DB・メッセージング・クラウドドライバ**（例: `ext.postgres`、`ext.redis`、`ext.kafka`）は `std.os.net.Net` 等の標準効果上に構築された外部パッケージとして提供し、`service` レイヤーでのみ業務 `effect` に結線する。
+- **プロトコル特化仕様生成器**（例: `sheer-openapi` による OpenAPI 3.1 出力、`sheer-asyncapi` による AsyncAPI 出力、`sheer-graphql` による GraphQL スキーマ出力）はコンパイラ本体に含めず、言語コアの `sheer doc` / `sheer spec` が出力する **プロトコル中立な `SpecGraph` JSON（`sheer.specgraph/v2`）** を消費する独立ツールとして提供する。
+- **DB・メッセージング・クラウドドライバ**（例: `ext.postgres`、`ext.redis`、`ext.kafka`）は `std.os.net.Net` 等の標準効果上に構築された分散外部パッケージとして提供し、利用側のインフラ境界層（あるいは無レイヤー構成のエントリポイント）で業務 `effect` に結線する。
