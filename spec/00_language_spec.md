@@ -1,0 +1,439 @@
+# Sheer 言語仕様書（Language Specification）
+
+> バージョン: **`v0.0.1`（初期仕様ベースライン・機能拡張およびセルフホスト期を通じて SemVer `0.x.y` 系で継続発展）**
+> 特徴: **単一ソース（`.sheer`）からの上向き仕様抽出・契約検証・決定的なネイティブバイナリ生成**（純粋・透明・妥協のない検証指向プログラミング言語）
+> リポジトリ: 仕様正本 `sheerlang/sheer-docs` ｜ 処理系本体 `sheerlang/sheer`
+
+---
+
+## 1. コア設計原則
+
+1. **AI と人間の双方にとって書きやすく自然な 1 意味 1 構文**: 不要な冗長表現や儀式を削ぎ落としつつ、同一の意味に対して構文を原則 1 通りに統一することで、コードレビューの負荷と生成コードの揺れを同時に最小化する。
+2. **最小限かつ一貫した語彙**: 式先頭に現れる最小限の **15 語** のみをハード予約語とし、トップレベル宣言・効果・契約節はすべて文脈キーワードとする。語彙の単一正本は `spec/keywords.toml` で管理する。
+3. **散文コメントの字句禁止と構造化意図注釈**: 自由形式の散文コメント（`//`, `/* */`）は字句レベルで禁止する。設計意図・業務ルール・根拠は、単一行 `"..."` または複数行 `"""..."""` を受け付ける第一級 AST 属性 `@doc` / `@why` として記述する。
+4. **本番環境でも実行時安全チェックを絶対に省略しない**: 整数オーバーフロー、ゼロ除算、配列／スライス境界、`where` 精錬条件、ホスト境界 `effect` の `ensures` 検証は、リリースビルドを含め常に有効とする。
+5. **最小言語コアと純粋 Sheer パッケージの明確な境界**: `Money`、`Decimal`、`Timestamp`、`Duration`、`Uuid`、`Secret<T, S>` 等の業務ドメイン型や特定プロトコル生成器はコンパイラ組み込みにせず、階層標準ライブラリ（`std.*`）および純粋 Sheer 拡張パッケージ・外部エコシステムツールとして提供する。
+6. **上向き仕様抽出（証明ファイルゼロ）**: 単一の `.sheer` ソースコードから、以下の全工程を一気通貫で駆動する。
+   - `sheer diff <old> <new> --fail-on-weaken`（VCS 非依存の 2 パス比較＋任意 `--git-base <ref>` 補助。契約弱化・効果拡大・レイヤー変更・本番 `with` 結線差分の 1 画面仕様差分監査。承認アノテーションやロックファイル儀式は不要）
+   - `sheer verify`（L2 単一外部 SMT ソルバ増分 SMT-LIB2 証明［既定 Z3／cvc5 切替可］＋ L3 組み込み有界明示状態モデル検査［任意 `--emit-tla` 直接 TLA+ 出力］）
+   - `sheer doc` / `sheer spec`（プロトコル中立な Markdown API/仕様書 ＋ 構造化 `SpecGraph` JSON 抽出。OpenAPI 3.1 / AsyncAPI / GraphQL 等は `SpecGraph` JSON を読む外部ツールが担う）
+   - `sheer test`（外部 I/O・OS 効果を型レベルで隔離した決定論テスト）
+   - `sheer build`（決定的な単一ネイティブ静的バイナリ生成）
+
+---
+
+## 2. 字句・語彙仕様（`spec/keywords.toml` 単一正本）
+
+### 2.1 ハード予約語（15 語のみ）
+
+式の中に現れる以下の 15 語のみをハード予約語とする。これらは変数名・引数名・フィールド名・関数名として使用できない。
+
+```text
+fn  let  mut  self  if  else  match  while  for  in  return  true  false  spawn  with
+```
+
+### 2.2 文脈キーワード（31 語）
+
+以下の 31 語は規定の構文位置でのみキーワードとして解釈され、それ以外の位置では通常の識別子・フィールド名として使用できる（例: `order.type`、`order.state`、`let actor = ...`、`let scope = ...`、`let result = ...` はすべて合法）。
+**唯一の例外として `await` は、`.await` 構文との曖昧性を完全に排除するため、フィールド名・メソッド名・関連関数名として使用不可とする。**
+
+- **トップレベル宣言（12 語）**:
+  `module`, `import`, `as`, `pub`, `struct`, `enum`, `type`, `const`, `effect`, `interface`, `impl`, `actor`
+- **効果・並行・契約節（19 語）**:
+  `where`, `effects`, `uses`, `suspends`, `stateful`, `requires`, `ensures`, `result`, `invariant`, `decreases`, `state`, `old`, `implies`, `forall`, `exists`, `assert`, `task`, `scope`, `await`
+
+### 2.3 標準属性（7 種）
+
+| 属性 | 用途 |
+|---|---|
+| `@doc("..." \| """...""")` | 公開仕様・API ドキュメント（`sheer doc` / `SpecGraph` JSON に抽出） |
+| `@why("..." \| """...""")` | 設計理由・根拠の記録（盲目的効果シャドーイング等での必須根拠にも使用） |
+| `@sensitive` | 個人情報・認証情報等の機微データ指定（公開境界への漏洩を `SHR-DOC-SENS-001` で静的遮断） |
+| `@test` | 隔離テスト関数指定（既定効果は `effects { suspends, stateful }`、OS 効果ゼロ） |
+| `@exclusive` | `actor` 内の排他・純粋状態遷移メソッド指定（本体は厳密に `effects {}`） |
+| `@idempotent` | 冪等性契約の明示（`sheer diff` の仕様差分追跡対象） |
+| `@sealed` | 本番コードでの外部 `impl` および盲目的シャドーイングを全面禁止する高信頼 `effect` 指定 |
+
+> **複数行文字列 `"""..."""` の字句規則**: `"""..."""` は `@doc` / `@why` などの構造化ドキュメント記述に向けた raw 複数行文字列リテラルであり、エスケープ展開および `${...}` 補間を行わない（通常文字列 `"..."` のみがエスケープと `${var.field}` 補間をサポートする）。
+
+### 2.4 意図的に存在しない構文・機能
+
+Sheer は以下の構文・概念を言語仕様から明確に除外する。
+
+- 散文コメント（`//`, `/* */`）
+- `::` パス区切り（区切りは `.` に一本化）
+- `unsafe`、生ポインタ、手動メモリ管理・アロケータ制御構文
+- 組み込み `panics` 効果、`Host` 神オブジェクト、透過 `type` エイリアス
+- 承認コメントや別立て証明ファイル・ロックファイル儀式
+
+### 2.5 区切り記号と Prelude
+
+- **区切り記号は `.` のみ**: `Tier.Vip`、`List.new()`、`Clock.nowMillis()`、`std.time.clock.{Clock}`。
+- **Prelude 型・コンストラクタ（暗黙インポート）**:
+  `Unit`, `Bool`, `Int32`, `Int64`, `Float64`, `String`, `Bytes`, `Range<T>` (`a..<b`), `List<T>`, `Map<K, V>`, `Set<T>`, `Option<T>` (`Some`, `None`), `Result<T, E>` (`Ok`, `Err`), `Task<T>`。
+
+---
+
+## 3. 型システム・MVS・可変性・メソッド・日常構文
+
+### 3.1 型定義（名目データ型 3 種のみ）
+
+1. **`struct`（名目値レコード）**:
+   ```sheer
+   pub struct Order<T> {
+       pub id: Int64,
+       pub payload: T,
+       internalMemo: String,
+   }
+   ```
+   `pub` のないフィールドは定義モジュール外から非公開となる。
+2. **`enum`（代数的直和型）**:
+   ```sheer
+   pub enum PaymentState {
+       Pending,
+       Authorized(Int32),
+       Failed(String),
+   }
+   ```
+3. **`type`（名目精錬ラップ型）**:
+   ```sheer
+   pub type DiscountPct(Int32) where value >= 0 && value <= 50
+   ```
+   透過エイリアスは存在しない。構築は自動生成される `DiscountPct.from(v) -> Result<DiscountPct, String>`、内部値の取り出しは `.value()` を用いる。
+
+### 3.2 Managed Value Semantics（MVS）・等価性・非重複 `mut`
+
+- **GC 下の Copy-on-Write 値セマンティクス**:
+  すべての `struct`、`enum`、`type`、`List<T>`、`Map<K, V>`、`Set<T>`、`String`、`Bytes` は独立した値セマンティクス（GC 下の CoW）を持つ。共有参照による別名バグおよびデータ競合は構造的に発生しない。コレクション・スライスには `.slice(a..<b)` と `.compact()` を標準提供する。
+- **構造的 `==` / `!=` と SMT 合同性の保持**:
+  - `==` と `!=` は**上書き不可**とする（`Eq` と `Ord` はコンパイラ自動導出のみ。ユーザーによる `impl Eq` / `impl Ord` は禁止）。
+  - `Map<K, V>` および `Set<T>` は決定的な挿入順イテレーションを保証し、**`==` は挿入順込みの構造的等価性**を比較する。これにより SMT-LIB2 上での観測的合同性（$x == y \implies f(x) == f(y)$）を健全に保つ。順序を無視した内容一致比較には明示メソッド `Map.sameEntries(other)` / `Set.sameElements(other)` を用いる。
+  - `Float64`（および `Float64` を推移的に含む型）は IEEE-754 の `==` / `!=` をサポートする（SMT へは論理 `=` ではなく成分ごとの `fp.eq` に変換）が、**`Eq` および `Ord` を満たさない**（`Map` のキーや `Set` の要素にできない）。
+- **可変性キーワード `mut` の統一と構文的非重複**:
+  - ローカル変数 `let mut x = 0`、仮引数 `mut x: T`、呼び出し実引数 `f(mut x)`（2 引数以上なら `f(a: mut x, b: 1)`）を `mut` 1 語で統一する。
+  - `mut self` を受ける値メソッド呼び出しは、レシーバが可変プレースであることを要求し、呼び出し側の `mut` 記法は不要とする（`items.push(1)`）。
+  - 1 回の呼び出し内の全 `mut` プレース（`mut self` レシーバ含む）は、変数またはフィールドパス（`x` や `x.f1.f2`）でなければならず、**同一呼び出し内の他の全引数プレースと構文的に非重複（接頭辞でも接尾辞でもない）**でなければならない（`swap(mut x, mut x)` や `f(mut a, a.b)` はコンパイルエラー）。
+- **クロージャおよび `spawn` の不変値捕捉規則**:
+  - クロージャと `spawn` ブロックは**不変束縛のみ**（`let` 変数、非 `mut` 引数、`for` ループ変数、`match` パターン変数）を値スナップショットとして捕捉できる。
+  - `let mut` 変数の直接捕捉はコンパイルエラーとする。スナップショットが必要なら `let snap = x` で明示束縛し、共有可変状態が必要なら `actor` を用いる。
+
+### 3.3 メソッド・関連関数・`impl` コヒーレンス
+
+- **値メソッドと関連関数**:
+  - 値メソッド: `self: T` または `mut self: T` を第 1 引数に取る関数（例: `pub fn applyDiscount(self: DiscountPct, amount: Int32) -> Int32`）。型 `T` の定義モジュール内でのみ宣言でき、`promo.applyDiscount(100)` として呼び出す。
+  - 関連関数（`self` なし）: `TypeName.fnName` 形式で型 `TypeName` の定義モジュール内でのみ宣言する（例: `pub fn PgPool.connect(dsn: String) -> ...`、`pub fn List.withCapacity<T>(capacity: Int32) -> List<T>`）。
+  - 値メソッドと関連関数は型ごとに単一のメンバー名前空間を共有する。
+- **`impl` 構文とパッケージ孤児規則**:
+  - 構文は `impl TraitOrEffect for Type { ... }`（`impl` ブロック内での `pub` は禁止）。
+  - **コヒーレンス（孤児規則）**: `impl` は `TraitOrEffect` または `Type` のいずれかを定義する**パッケージ**（`sheer.toml` 単位）にのみ配置でき、ビルド全体を通じて `(TraitOrEffect, Type)` の組は高々 1 つに一意でなければならない（重複時は `SHR-IMPL-DUPLICATE`）。
+- **`interface` の責務限定**:
+  - `interface` は**純粋データ多相（`effects {}` 専用）**に限定する（例: `Eq`, `Ord`, `Codec<T>`）。
+  - 副作用や依存注入を伴うポートはすべて `effect` を用いる。ジェネリック型境界（`<T: Codec>`）に指定できるのは `interface` のみとする。
+
+### 3.4 日常構文・引数ラベル・文終端・制御・契約節
+
+- **省略既定値**: `effects` 節の省略は純粋（`effects {}`）、戻り値型の省略は `-> Unit`（末尾 `return ()` 不要）。
+- **セミコロン不要の改行終端規則**:
+  文ブロック内では改行が文を終端する。ただし以下のいずれかに該当する場合は次行へ継続する。
+  1. `(...)`、`[...]`、またはカンマ区切りの `{ ... }`（`struct` リテラル、`with` 束縛、`effects` 集合、`import` リスト、`match` アーム）の内側にある場合。
+  2. 行末が二項・代入演算子、`,`、`:`、`=>`、または `{` で終わる場合。
+  3. 次行が `.` または `else` で始まる場合。
+  4. `while`、`for`、または宣言ヘッダの本体 `{` をまだ読み込んでいない状態で、次行がヘッダ節キーワード（`requires`, `ensures`, `invariant`, `decreases`, `effects`, `where`）または `{` で始まる場合。
+- **呼び出し側引数ラベル（1 意味 1 構文）**:
+  - 宣言関数・関連関数・値／アクターメソッド（`self` を除く `(...)` 内の明示引数個数）・`effect`/`interface` 操作・`actor` 構築（`ActorName(...)`）について:
+    - **明示引数が 0〜1 個**: **常にラベルなし**（`Env.get("KEY")`、`StockLedger(100)`、`ledger.reserve(1)`、`List.withCapacity(10)`）。
+    - **明示引数が 2 個以上**: **宣言順ですべてラベル必須**（`Http.listen(addr: ":8080", handler: h)`、`transfer(from: mut a, to: mut b, amount: 10)`）。
+  - 第一級関数／クロージャ値（`op()`、`cmp(a, b)`）および `enum` バリアント構築（`Ok(v)`、`Pair(1, 2)`）は**常にラベルなし**。
+  - `struct` 構築は `StructName { field1: v1, field2: v2 }` のみ（フィールド省略 `{ a, b }` は不採用）。
+- **`.await` 規則**:
+  後置 `.await` は、呼び出しの効果行に `suspends` が静的に含まれる場合（または `Task<T>` を待機する場合）に**必須**であり、それ以外の位置ではコンパイルエラーとする。
+- **`return` と `?` の脱出境界**:
+  - `return` および後置 `?` は、**最内の囲む `fn` またはクロージャ**から脱出する（`if`、`match`、`with`、`task scope` は透過）。
+  - `spawn { ... }` 本体直下（ネストしたクロージャ外）での `return` および `?` は**コンパイルエラー**とする。子タスクは `Result<T, E>` をタスク戻り値として返し（`Task<Result<T, E>>`）、親スコープが `t.await?` で失敗を伝播する。
+- **制御構文・リテラル・文法非曖昧化**:
+  - `if cond { a } else { b }`、網羅的 `match expr { A | B => ..., C(x) => ... }`（OR パターン対応）、`while cond { ... }`、`for item in collection { ... }`（`for i in 0..<n` 含む）。
+  - 式ブロック（`if`/`match`/`with`/`task scope`/`spawn`）は末尾の式を値として返し、値を返す `fn` 本体は明示的な `return` を用いる。
+  - **`if` / `while` / `for` / `match` ヘッダおよび契約節（`requires` / `ensures` / `invariant` / `decreases` / `where`）では裸の `struct` リテラルを禁止**する（必要な場合は `(Point { x: 1, y: 2 })` と括弧で囲むことで 100% LL(1) を保証する）。
+  - 文専用の複合代入 `+=`, `-=`、リストリテラル `[1, 2, 3]`、識別子／フィールドパス限定の文字列補間 `"${var.field}"`、クロージャ引数型推論 `(x) => x > 1` をサポートする。
+- **契約節の配置**:
+  - `fn` および `actor` コンストラクタ／メソッドでは `(...)`（および `-> Ret`）の後、本体 `{` の前に `requires` / `ensures` を置く。`ensures` 内では文脈キーワード **`result`** が戻り値を参照する（`ensures` を持つ `fn` の引数名に `result` は使用不可）。
+  - `while` / `for` ループでは `{` の直前に 0 個以上の `invariant` 節と任意の `decreases` 節を記述できる。
+  - `actor` 状態不変条件 `invariant` は `actor` 本体内の `state` 宣言直後に配置する。
+
+---
+
+## 4. 継続なしスコープ付き効果（`effect` ＋ 統一 `with`）
+
+### 4.1 組み込み効果・単一宣言の 2 モード利用・`effect` 型の許可位置
+
+- **組み込み操作効果ラベル（2 種のみ）**:
+  - **`suspends`**: 非同期中断／キャンセル点（呼び出しに `.await` 必須）。
+  - **`stateful`**: 同期的な `actor` 状態遷移。
+- **効果宣言（データ型引数 `<T>` 不可、コールバック操作用 `<effects E>` 可）**:
+  ```sheer
+  pub effect Db {
+      fn beginTx() -> Result<Db, String>
+          effects { suspends }
+      fn commit() -> Result<Unit, String>
+          effects { suspends }
+      fn rollback() -> Result<Unit, String>
+          effects { suspends }
+      fn insertOrder(customer: String, amount: Int32, atMs: Int64) -> Result<Int64, String>
+          requires amount >= 0
+          effects { suspends }
+  }
+  ```
+- **ハンドラ実装（`impl`）と背景効果解決**:
+  - `impl Db for PgPool effects { Net } { ... }`（背景 `effects` 省略時は `{}`）。
+  - `impl` メソッドのレシーバは不変 `self` のみ（`mut self` 禁止）、`pub` 禁止。
+  - `impl` メソッドは非 `suspends` 効果操作へ `suspends` を追加できない。逆に非 `suspends`（または `@exclusive` アクター）メソッドで `suspends` 効果操作を充足することは許可される（$\varepsilon(m) \subseteq B \cup (\varepsilon_{\text{op}}(m) \cap \{\texttt{suspends}\})$）。
+  - 背景効果 `B` は **`with` 束縛地点（Mode A）または引数渡し地点（Mode B）で静的に解決・捕捉**され、内側の呼び出し地点から動的にハイジャックされない。これにより `impl Db for LoggingDb effects { Db, Stdio }` のようなデコレータも外側の `Db` を安全に捕捉し無限再帰しない（なお派生ハンドルは `struct` フィールドに保持できないため、`beginTx()` 内部まで装飾したいデコレータは抽象派生ハンドルではなく具象ドライバ型 `PgTx` 等をラップする）。
+  - Sheer で書かれた `impl` は効果操作の `requires`/`ensures` に対する行動部分型を L2 SMT ソルバ（既定 Z3）で検証し、ホスト境界実装には実行時 `ensures` 検証を必ず挿入する。
+- **`effect` 名を型位置に書ける厳格な許可リスト（2 箇所のみ）**:
+  `struct` / `enum` / `type` フィールド、`actor` 構築引数、`List<E>`、型境界 `<T: E>`、関数型 `fn(E) -> R`、一般の戻り値 `-> E` を含む他のすべての位置では `effect` 名を型として書くことを禁止する。
+  1. **Mode B（複数インスタンス値引数 — 5% のケース）**: 名前付き `fn` の直接非 `mut` 引数（例: `fn migrate(src: Db, dst: Db)`）。`src.op(...)` の呼び出しや `with { Db: dst } { ... }` の束縛はアンビエント `Db` ではなく引数依存効果 **`uses(src)` / `uses(dst)`** を生成する（外側の `with { Db: DummyDb }` が本番 `pg1` の `{ Net }` を誤消去する事故を防ぐ）。`migrate(src: pg1, dst: pg2)` の呼び出し地点で `uses(src)` は `PgPool` の背景効果 `{ Net }` へ具体化される。
+  2. **自己返却の派生・減衰操作（`effect E` 内部）**: `effect E` の操作は `E`、`Result<E, Err>`、または `Option<E>` を返せる（例: `Db.beginTx() -> Result<Db, String>`、`Http.restrictOrigin(origin: String) -> Http`）。
+     - `impl E for T effects { B }` が返す具象値 `u: U` は `E` を実装し、$\varepsilon_{\text{impl}}(E, U) \subseteq B$ を満たさなければならない。
+     - 取り出した派生ハンドル（`let tx = Db.beginTx().await?`）はローカル非 `mut` `let` 束縛にのみ保持でき、`tx.commit().await` による直接呼び出しまたは `with { E: tx } { ... }` 束縛に使用できる。
+     - `tx` のレキシカルスコープ内では、`tx` の使用および `with { E: tx }` は **`uses(tx)`** を生成する（内側の `with { E: FakeE }` で誤消去されず、クロージャ捕捉や戻り値でのスコープ外流出も禁止）。`let tx = rhs` のスコープ退出時に `uses(tx)` は `rhs` のレシーバ来歴（アンビエント `E.op()` なら `{ E }`、`src.op()` なら `{ uses(src) }`）へ解決される。
+- **Mode A（アンビエントスコープ呼び出し — 95% のケース）**:
+  `Db.insertOrder(...)` のように効果名経由で呼び出すと、呼び出し元の `effects { ... }` に `Db`（および操作が `suspends` を持つなら `suspends`）が追加される。バケツリレーなしで依存を注入できる。
+
+### 4.2 統一 `with` 式（1 意味 1 構文）
+
+1 個の束縛でも複数束縛でも、単一の波括弧構文で記述する。
+
+```sheer
+with { Clock: FixedClock { nowMs: 1700000000000 } } {
+    ...
+}
+
+with { Clock: fixedClock, Db: memDb } {
+    ...
+}
+```
+
+- `with` は値を返す式であり、ハード予約語 15 語の 1 つである（100% LL(1)）。
+- 空束縛 `with {} { ... }` および同一効果キーの重複はコンパイルエラーとする。
+- ハンドラ式はすべて**外側の環境で左から右へ評価**され（兄弟ハンドラは不可視）、一斉に束縛される。`with` 自体はハンドラの close／所有権破棄を行わない。
+- **効果消去規則**（派生ハンドル $v$ については $\varepsilon_{\text{impl}}(E_i, \text{derived}(v)) = \{\texttt{uses}(v)\}$）:
+  $$\varepsilon(\texttt{with } \{E_i: e_i\} \{ body \}) = \left(\bigcup_i \varepsilon(e_i)\right) \cup \left(\varepsilon(body) \setminus \{E_i\}\right) \cup \left(\bigcup_i \varepsilon_{\text{impl}}(E_i, \text{typeof}(e_i))\right)$$
+
+### 4.3 クロージャ・効果行多相 `<effects E>`・証拠渡しモデル
+
+- **具体効果は呼び出し側渡し**: `fn(A) -> B effects { Db, Clock }` の具体効果は呼び出し地点の環境から渡される。レキシカルに固定したい場合は `(x) => with { Db: shard1 } { Db.query(x) }` と明示し、`shard1` の真の背景効果がクロージャ型に残る。
+- **共変効果部分型と `suspends` 非含有の行変数 `<effects E>`**:
+  - $R_1 \subseteq R_2$ のとき、`fn(A) -> B effects { R1 }` は `fn(A) -> B effects { R2 }` の部分型となる（実行時はゼロコストのアダプタクロージャへ変換）。
+  - 行変数 **`<effects E>` は `suspends` を含まない効果行のみ**に束縛される。非同期高階関数は `effects { suspends, E }` と明示し（本体で `op().await`）、同期高階関数は `effects { E }` と書く（本体で `op()`）。効果行 $R$ を持つクロージャを `effects { F, E }` へ渡すと $E = R \setminus (F \cup \{\texttt{suspends}\})$ に一意単一化されるため、純粋または同期クロージャも非同期高階関数へシームレスに渡せる。
+- **証拠渡し（Evidence Passing）とコールバック Shim**:
+  - ジェネリック関数 `withRetry<T, Err, effects E>` の行変数 `E` は、動的なグローバルテーブルやスレッドローカル状態を使わず、静的な不透明証拠引数として値渡し（パラメトリック・トンネリング）する（`E = {}` 時はゼロサイズ単位値）。
+  - 操作レベル `<effects E>` を持つ効果操作（`Http.listen<effects E>` 等）は、ハンドラディスパッチ境界で行証拠引数を受け渡し、呼び出し地点で具体証拠型との変換アダプタを生成する（現行ブートストラップ Go バックエンドでの具体的表現は `02_architecture_and_roadmap.md` を参照）。
+
+### 4.4 `main()` の標準ルート効果と `@test` の完全隔離
+
+- `pub fn main()` が宣言した `effects { ... }` のうち、ランタイムがルートハンドラを自動供給するのは、階層標準ライブラリの**OS 境界効果**（`std.os.env.Env`, `std.os.io.Stdio`, `std.os.fs.Fs`, `std.os.net.Net`）と**時刻・乱数ポート**（`std.time.clock.Clock`, `std.random.Random`）のうち、**`main()` が明示宣言した部分集合のみ**とする（加えて組み込み `suspends`, `stateful`）。
+- **`std.net.http.Http` は OS ルート効果ではなく `std.os.net.Net` 上に構築された高位標準パッケージ**であり、`main()` 内で `with { Http: HttpServer.default() } { ... }` として明示結線する。
+- `main()` に未束縛の業務／サードパーティ効果（`Db`, `Http`, `Stripe` 等）が残った場合はコンパイルエラー（`SHR-CHK-MAIN-UNHANDLED`）となる。
+- **`@test` 関数の既定効果は `effects { suspends, stateful }` のみ（OS・外部効果ゼロ）**。`Clock`、`Random`、`Env`、`Fs`、`Net`、`Http` 等をモックなしに `@test` 内で呼ぶことは型エラーで完全に遮断される。
+
+### 4.5 シャドーイング制御・減衰・`@sealed` セキュリティ
+
+- **派生・減衰束縛（`@why` 不要）**: 外側 `E` から派生したハンドル（`let tx = Db.beginTx().await?; with { Db: tx } { ... }`）や、背景効果に `E` 自身を含むデコレータ（`LoggingDb` 等）による再束縛は `@why` なしで許可される。
+- **盲目的シャドーイング（既定エラー）**: 外側と無関係なハンドラで同名の効果 `E` を上書きする束縛は既定でコンパイルエラーとし、明示的な `@why("...")` が付いた場合のみ許可する。
+- **`@sealed pub effect Auth`**:
+  - 本番ファイル（`*.sheer`）では、`Auth` 定義モジュール外での `impl Auth for T` および `Auth` の盲目的シャドーイング（`@why` 付き含む）を全面禁止する。
+  - テスト専用ファイル（`*_test.sheer`、本番からインポート不可）ではモック `impl` および `with { Auth: ... }` を自由に記述できる。
+  - 本番コードにおける `@sealed` 効果の `impl` 追加・変更は `sheer diff --fail-on-weaken` で **P0** として報告される。
+
+---
+
+## 5. 構造化並行（`task scope` / `spawn`）と Leaf-Only `@exclusive` アクター
+
+### 5.1 構造化並行（`task scope` / `spawn` / 非流出 `Task<T>`）
+
+- **`spawn { ... }`**（常にブロック構文）は `task scope { ... }` 直下（ネストしたクロージャ外）でのみ許可され、**`Task<T>`** を返す。子タスクは親の有効な `with` ハンドラの不変スナップショットと子キャンセルトークンを継承し、`spawn { ... }` 内の全効果（および `suspends`）は囲む `task scope` へ伝播する。
+- **`spawn { ... }` 直下の `return` / `?` 禁止**: 3.4 節の規則に従い、`spawn` 直下で `return` / `?` を使うとコンパイルエラーとなる。子タスクは `Task<Result<T, E>>` を返し、親側が `t.await?` でエラーを伝播する。
+- **`t.await`**: `t: Task<T>` に対する `.await` は効果 `{ suspends }` を持ち、値 `T` を返す。
+- **`Task<T>` の厳格な非流出規則**: `Task<T>` は `struct` / `enum` / `type` / `const` / `actor` / `effect` / `interface` 宣言および `fn` / クロージャのシグネチャに出現できない。動的並列ファンアウトのために `task scope` 内のローカル `List<Task<T>>` は許可するが、`Task<_>` を含む束縛を `task scope` 外で宣言すること、ネストした `task scope` を跨いで変更すること、クロージャで捕捉すること、`task scope` の戻り値として返すことはすべて静的に禁止する。
+- **Join・キャンセル・Trap ライフサイクル**: `task scope { ... }` は式（効果 `effects { suspends, ... }`）として振る舞う。
+  - **正常終了**: 未待機の全子タスクを join してからブロック値を返す。
+  - **早期脱出（`?` / `return`）または Trap（本体または任意の子タスク）**: 即座にスコープのキャンセルトークンを発火し、全子タスクの終了を join で待ってから早期脱出または Trap を伝播する（囲む `with` スコープより長く生きる孤児タスクは構造的にゼロ）。
+
+### 5.2 Leaf-Only `@exclusive` アクター（デッドロック・Poison ゼロ）
+
+- **カプセル化状態とコンストラクタ不変条件**:
+  - `actor Name(params...) requires ...` はモジュール非公開の可変 `state` フィールド群と `invariant` 節を所有し、構築時およびすべての `@exclusive` 遷移の前後で不変条件を検証する。
+  - 不変なコンストラクタ引数とコンストラクタ `requires` の事実は、アクターハンドルを保持する呼び出し側でも不変事実として利用できる。
+  - アクターメソッドの `requires` はメソッド引数と不変コンストラクタ引数のみ参照でき、可変 `state` フィールドの参照は禁止する（並行 TOCTOU 事前条件を防止）。
+- **厳格な Leaf-Only `@exclusive` 規則（本体 `effects {}` のみ）**:
+  - `@exclusive` は `actor` 宣言内、または `ActorType` 定義モジュール内の `impl E for ActorType` にのみ許可される。
+  - `@exclusive` メソッド本体は**厳密に純粋（`effects {}`）**でなければならない。参照・操作できるのは `self` の `state` フィールド、不変コンストラクタ引数、メソッド引数、純粋（`effects {}`）なヘルパ関数のみとする（現在時刻や ID 等は引数で渡す）。
+  - `@exclusive` メソッドの呼び出し（外部からの `ledger.reserve(1)`、非 `@exclusive` メソッドからの `self.reserve(1)`、または `impl E for ActorType effects { stateful }` 経由）は**同期呼び出し（`.await` 不要）**であり、効果 **`{ stateful }`** を生成する。
+  - `@exclusive` 本体が `effects {}` に限定されるため、ロック保持中に `.await` I/O・他アクターの `@exclusive` 呼び出し・同一アクターへの再入がいずれも静的に起こりえない。これにより **ABBA デッドロックと再入バグをコンパイル時に根絶**し、すべての `@exclusive` 遷移を L3 組み込み有界明示状態モデル検査器（および任意の直接 TLA+ 出力）の閉モデルとして 100% 検証可能にする。
+- **非 `@exclusive` アクターメソッド**:
+  `state` フィールドへ直接アクセスできない。不変コンストラクタ引数、`self.<exclusiveMethod>(...)`（`stateful`）、外部効果（呼び出し側の `with` 束縛を受ける `Db`, `Clock`, `suspends` 等）を組み合わせて Saga や補償トランザクションを記述する。
+- **正常 return 時のみの原子コミット（Poison ゼロ）**:
+  ランタイム実装では、`@exclusive` メソッドは排他ロック下で `state` 構造体の $O(1)$ MVS CoW シャローコピーを操作し、**正常に return した瞬間のみ `state` へ原子コミット**する。実行時チェックで Trap しても未コミットの作業コピーを破棄してロックを解放するため、すべての `invariant` が無傷に保たれ、Poison 状態や再入 Trap 概念そのものが不要となる。
+
+---
+
+## 6. 3 層アーキテクチャ・仕様差分・形式検証・仕様抽出
+
+### 6.1 3 層鎖（`domain < workflow < service`）
+
+モジュールの所属レイヤーは `.sheer` 内の自己申告ではなく、**`sheer.toml` の `[layers]` パスマッピングのみで決定**する（詳細は [spec/01_stdlib_and_layers.md](01_stdlib_and_layers.md) を参照）。上位レイヤーは下位レイヤーの全機能とインポートを利用できる。
+
+| レイヤー | 許可される構成要素・標準パッケージ | 禁止される要素 |
+|---|---|---|
+| **`domain`** | 純粋コード（`effects {}`）のみ。`std.text.*` / `std.collections.*` / `std.encoding.*` 等の純粋ユーティリティ | `effect` 宣言、`with`、`suspends`、`stateful`、`actor`、`std.time.clock`、`std.random`、`std.os.*`、`std.net.*`、外部ドライバ |
+| **`workflow`** | `domain` の全機能 ＋ 業務 `effect` 宣言、`actor`、`stateful`、`suspends`、`task scope`/`spawn`、業務 `with`、`std.time.clock` (`Clock`)、`std.random` (`Random`) | `std.os.*`、`std.net.*`、外部ドライバ（`ext.*`）、`service` レイヤーのインポート |
+| **`service`** | `workflow` の全機能 ＋ `std.os.*`、`std.net.*`、外部インフラアダプタ（`impl Db for PgPool effects { Net }`）、本番 `with` 結線、`pub fn main()` | （特になし。ただし `main()` 終了時点で未束縛効果は禁止） |
+
+### 6.2 `sheer diff <old> <new> --fail-on-weaken`（VCS 非依存 1 画面仕様差分ゲート）
+
+承認アノテーションやロックファイル儀式を設けず、仕様変更監査を VCS 非依存の 2 パス比較 **`sheer diff [--fail-on-weaken] [--json] <old> <new>`** に一本化する（Git 連携が必要な場合は排他的な任意オプション `--git-base <ref> [<head-path>]` により内部一時展開で比較できる）。
+
+- **推移的契約弱化検出**: `requires` / `ensures` / `invariant` / `where` / `@idempotent` の実効契約差分（参照する純粋ヘルパおよび `const` を両側独立展開、引数は位置照合し 2 引数以上の名前変更は `P0`、型／効果行変数は位置アルファ正規化）を L2 SMT ソルバ（既定 Z3、`--solver` で cvc5 等へ切替可）で比較する。弱化を検出すると **具体的な反例入力（Witness Inputs）** を生成し、参照インタプリタによる**実機再実行ゲート**で再現性を確認する（未確認 `unconfirmed` Witness および `unknown`/タイムアウトも抑圧せず `P0` として報告する）。
+- **P0（マージ遮断レベル）**:
+  - `sheer.toml` の `[layers]` 変更
+  - 公開関数・`actor`・`impl` の効果行拡大（`+Db`, `+Net`, `+stateful` 等）
+  - `@sealed` 効果の本番 `impl`（およびロード済み非 `std` ソース全体にわたる推移的ヘルパ・`const`・型定義）の追加・変更
+  - `pub` 関数／メソッドの `requires` 強化・`ensures` 弱化・`@idempotent` 削除、`actor` `invariant` 弱化
+  - `effect` / `interface` 宣言の契約変更（`requires` 非同値・`ensures` 弱化）、`actor` コンストラクタ `requires` および `type ... where ...` の非同値変更（`<=>`）
+  - 2 引数以上の公開関数・メソッドにおける引数ラベル名変更およびシグネチャ破壊（`pub struct` への `pub` フィールド追加、`pub const` の値変更、`pub effect` / `pub interface` への操作追加を含む）
+  - `@test` 用モックの非テスト `with` への混入
+- **P1（レビュー注意喚起レベル）**:
+  - 本番 `with` ハンドラ結線グラフ（`HandlerWiringEdge`）の差分
+  - 公開関数の効果行縮小（認可チェックや監査ログ呼び出しのサイレント脱落を検知）
+  - 非純粋（効果行が空でない）新規 `pub` 関数の追加
+
+### 6.3 `sheer verify`（L2 増分 SMT-LIB2 ＋ L3 組み込みモデル検査）と `sheer doc` / `sheer spec`
+
+- **L2（単一外部 SMT ソルバ・増分 SMT-LIB2・fail-closed）**:
+  TCB 最小化のため証明ロジックを二重化する本格的な内蔵ソルバは持たず、最小限の定数畳み込み以外は標準 SMT-LIB2 経由で**単一の外部 SMT ソルバ**（既定 `z3`、`--solver` / `--solver-path` で `cvc5` 等へ差し替え可能）へ 1 本化する。1 セッションのインクリメンタル実行（`(push)` / `(pop)`、VC ごとのタイムアウトおよび `(error ...)`・`stderr` 検出時の fail-closed 自動再起動）により以下を検証する:
+  - **`VC-VACUITY`**: 関数／メソッド `requires`、`effect`/`interface` の `requires`・`ensures`、`actor` コンストラクタ `requires`＋初期 `invariant`、`type ... where` の充足可能性。
+  - **契約・AoRTE・不変条件・行動部分型**: `VC-REQUIRES`（関数値として渡される名前付き関数の事前条件検査を含む）、`VC-ENSURES`（`result` / `old(...)`）、ループ `invariant` 帰納と `decreases` 停止性、`VC-AORTE`（整数オーバーフロー・ゼロ除算・配列境界・`const` 初期化子・`where` 述語本体）、`actor` 初期化および `@exclusive` 不変条件保存（呼び出し側では並行 `@exclusive` 呼び出しごとに不変条件を満たす新鮮な `(s_pre, s_post)` スナップショットでモデル化）、`impl` の `effect` 契約に対する行動部分型（位置照合）。
+  - **純粋契約ヘルパ展開と量化子制限**: 契約内で呼ばれる純粋ヘルパおよび `const` は本体定義でインライン展開し、再帰（`SHR-VERIFY-CONTRACT-RECURSION`）やループ（`SHR-VERIFY-CONTRACT-LOOP`）は fail-closed 拒否する。量化子（`forall` / `exists`）本体は純粋述語（`effects {}`）でなければならず、代入・`mut` 引数・`mut self` メソッド呼び出し・`return`・`?` の使用は意味解析（`internal/sir`、`SHR-CONTRACT-IMPURE`）で禁止する。ドメインのない量化子も fail-closed 拒否する（`SHR-VERIFY-UNBOUNDED-QUANTIFIER`）。
+  - **L2 静的証明の明示的境界**: 再帰関数の停止性およびコールスタック上限（`1024`、`SHR-TRAP-STACK-OVERFLOW`）、実行ステップ上限（`SHR-TRAP-STEP-LIMIT`）、キャンセル、ならびに単一呼び出しを跨ぐ `> MaxInt32` 物理メモリ確保超過は、実行時安全チェックとして強制される（L2 静的証明対象外）。`unknown`・タイムアウト・ソルバエラー・ソルバ未検出はいずれも常に失敗（fail-closed）とする。
+- **L3（組み込み有界明示状態モデル検査 ＋ 任意 TLA+ 出力）**:
+  Quint (TLC) / Node.js / JVM への必須外部依存を排し、`effects {}` な **`@exclusive` アクター遷移のみ**を Sheer 内蔵の有界明示状態モデル検査器が **参照インタプリタと同一の意味論**で探索する（アクション `requires` は本体実行前に分離評価し、本体内ヘルパの契約違反とアクション無効化を混同しない）。非 `@exclusive` オーケストレーション・非有界な外部効果ドメイン・非有界引数ドメイン・状態上限・ステップ上限・キャンセル・未対応アクター形状は黙って切り詰めず、`degraded_to_l2_unbounded_effect_domain` / `degraded_to_l2_non_exclusive_orchestration` / `degraded_to_l2_unbounded_domain` / `degraded_to_l2_bound_cap` / `degraded_to_l2_step_limit` / `degraded_to_l2_cancelled` / `degraded_to_l2_unsupported_actor_shape` として正直に報告する。高度な時相論理検証のために外部モデル検査器を併用したい場合は、任意オプション **`sheer verify --emit-tla <dir>`** により（Quint 経由の再変換を避けて）非規範的な TLA+（`.tla` / `.cfg`）を直接出力できる。
+- **`sheer doc` / `sheer spec`（プロトコル中立な仕様抽出）**:
+  `@doc`・`@why`・型定義・契約・効果グラフから、プロトコルに依存しない **Markdown API/仕様ドキュメント** と構造化 **`SpecGraph` JSON（`sheer.specgraph/v1`）** を出力する。`@sensitive` が付与された型・フィールド（`type` ラッパー内部型・全ジェネリック型引数・非公開フィールド・関数型／コールバックコンテナの変性・関数内ローカルフロー非依存の `.value()`／機密フィールド返却・`mut` 引数書き戻しを含む）が公開境界へ漏洩する場合は **`SHR-DOC-SENS-001`** で静的に遮断する（`domain`/`workflow` レイヤーの同一モジュール関連コンストラクタによる `S` / `Option<S>` / `Result<S, E>` 返却のみ例外許可）。公開契約式内の `@sensitive` フィールド参照／`.value()` は `SpecGraph` / Markdown 出力時に伏字化（`<redacted: @sensitive>`）する。OpenAPI 3.1・AsyncAPI・GraphQL 等の特定プロトコル成果物は、`SpecGraph` JSON を入力とする外部エコシステムツール（例: `sheer-openapi`）として分離する。
+
+---
+
+## 7. エンドツーエンド代表サンプル
+
+```sheer
+module app.order_service
+
+import std.time.clock.{Clock}
+import std.os.env.{Env}
+import std.os.net.{Net}
+import std.net.http.{Http, HttpRequest, HttpResponse, HttpServer}
+import ext.postgres.{PgPool}
+
+@doc("0-50% discount rate capped by company policy.")
+pub type DiscountPct(Int32) where value >= 0 && value <= 50
+
+pub fn applyDiscount(self: DiscountPct, amount: Int32) -> Int32
+    requires amount >= 0 && amount <= 1000000
+    ensures result >= 0 && result <= amount
+{
+    return amount - (amount * self.value()) / 100
+}
+
+pub effect Db {
+    fn insertOrder(customer: String, amount: Int32, atMs: Int64) -> Result<Int64, String>
+        requires amount >= 0
+        effects { suspends }
+}
+
+impl Db for PgPool
+    effects { Net }
+{
+    fn insertOrder(self, customer: String, amount: Int32, atMs: Int64) -> Result<Int64, String>
+        effects { Net, suspends }
+    {
+        return self.queryScalarInt64(
+            sql: "INSERT INTO orders (customer, amount, created_at_ms) VALUES ($1, $2, $3) RETURNING id",
+            arg1: customer,
+            arg2: amount,
+            arg3: atMs,
+        ).await
+    }
+}
+
+pub actor StockLedger(capacity: Int32)
+    requires capacity >= 1 && capacity <= 1000
+{
+    state available: Int32 = capacity
+    state reserved: Int32 = 0
+
+    invariant self.available >= 0 && self.reserved >= 0
+    invariant self.available + self.reserved == capacity
+
+    @exclusive
+    pub fn reserve(self, qty: Int32) -> Result<Int32, String>
+        requires qty >= 1 && qty <= capacity
+        ensures match result {
+            Ok(rem) => rem == self.available && self.reserved == old(self.reserved) + qty,
+            Err(_) => self.available == old(self.available) && self.reserved == old(self.reserved),
+        }
+    {
+        if qty > self.available {
+            return Err("insufficient")
+        }
+        self.available -= qty
+        self.reserved += qty
+        return Ok(self.available)
+    }
+
+    @exclusive
+    pub fn release(self, qty: Int32)
+        requires qty >= 1 && qty <= capacity
+    {
+        if qty <= self.reserved {
+            self.reserved -= qty
+            self.available += qty
+        }
+    }
+}
+
+pub fn handleCreateOrder(ledger: StockLedger, promo: DiscountPct, req: HttpRequest) -> HttpResponse
+    effects { Clock, Db, stateful, suspends }
+{
+    return match ledger.reserve(1) {
+        Err(reason) => HttpResponse { status: 409, contentType: "application/json", body: "{\"error\":\"${reason}\"}" },
+        Ok(_) => {
+            let now = Clock.nowMillis()
+            let price = promo.applyDiscount(100)
+            match Db.insertOrder(customer: req.body, amount: price, atMs: now).await {
+                Ok(id) => HttpResponse { status: 201, contentType: "application/json", body: "{\"id\":${id}}" },
+                Err(reason) => {
+                    ledger.release(1)
+                    HttpResponse { status: 503, contentType: "application/json", body: "{\"error\":\"${reason}\"}" }
+                },
+            }
+        },
+    }
+}
+
+pub fn main() -> Result<Unit, String>
+    effects { Clock, Env, Net, stateful, suspends }
+{
+    let dsn = Env.get("DATABASE_URL")?
+    let pg = PgPool.connect(dsn).await?
+    let promo = DiscountPct.from(10)?
+    let ledger = StockLedger(100)
+    with {
+        Db: pg,
+        Http: HttpServer.default(),
+    } {
+        return Http.listen(
+            addr: ":8080",
+            handler: (req) => handleCreateOrder(ledger: ledger, promo: promo, req: req).await,
+        ).await
+    }
+}
+```
