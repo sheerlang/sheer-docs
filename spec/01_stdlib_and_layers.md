@@ -43,7 +43,7 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 |---|---|---|
 | `minInt32` / `minInt64` | なし | `result <= a && result <= b && (result == a || result == b)`（2 引数の最小値） |
 | `maxInt32` / `maxInt64` | なし | `result >= a && result >= b && (result == a || result == b)`（2 引数の最大値） |
-| `clampInt32` / `clampInt64` | `lo <= hi` | `result >= lo && result <= hi`（`[lo, hi]` 範囲へのクランプ） |
+| `clampInt32` / `clampInt64` | `lo <= hi` | `result >= lo && result <= hi` かつ `(x < lo implies result == lo) && (x > hi implies result == hi) && ((x >= lo && x <= hi) implies result == x)`（`[lo, hi]` 範囲へのクランプ） |
 | `absInt32` | `x > -2147483648` | `result >= 0 && (result == x || result == -x)` |
 | `absInt64` | `x > -9223372036854775808` | `result >= 0 && (result == x || result == -x)` |
 

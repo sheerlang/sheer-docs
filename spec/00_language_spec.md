@@ -268,11 +268,11 @@ with { Clock: fixedClock, Db: memDb } {
 - **偽装不能な組み込み `std.*` 来歴（Provenance）**:
   - 階層標準ライブラリ `std.*` の各モジュールは、コンパイラに組み込まれた偽装不能な来歴としてロードされる。ユーザーファイルまたは外部依存パッケージが `module std.*` を宣言すること（`SHR-RES-STD-RESERVED`）、および `[dependencies]` / `[overrides]` により `std` 名前空間を上書き・定義すること（`SHR-PKG-NAMESPACE`）はいずれもコンパイル時に拒否する。
 - **本体なしホスト宣言の厳格な閉鎖境界**:
-  - 実装本体を持たないホスト宣言（bodyless declaration）が許可されるのは、**コンパイラ組み込み `std.*` モジュール内部**における以下の 3 種のみとする:
-    1. `effect` 操作宣言（6 つのルート効果 `Env`, `Stdio`, `Fs`, `Net`, `Clock`, `Random` および `Http`）
-    2. 閉じた Host ABI に登録された `impl` メソッド（例: `impl Http for HttpServer effects { Net }` の `listen`）
-    3. 閉じた Host ABI に登録された関連ホストコンストラクタ（例: `HttpServer.default()`）
-  - 通常のトップレベル `fn` および `actor` メソッドの本体省略は常に構文・意味エラーとし、ユーザーファイルまたは外部依存パッケージにおける本体なし関数／メソッド宣言は **`SHR-HOST-BODY-REQUIRED`** で静的に拒否する。また、組み込み `std.*` 内であっても閉じた Host ABI v1 に未登録の本体なし宣言、あるいはルート効果操作の過不足は **`SHR-HOST-ABI-UNKNOWN`** で静的に拒否する。
+  - ユーザー定義の `effect` 操作および `interface` メソッドは通常のシグネチャ宣言として常に本体を持たない。これに対し、**本体を持たない Host ABI `fn`／`impl` メソッド宣言**（ホスト実装に直結する bodyless declaration）が許可されるのは、**コンパイラ組み込み `std.*` モジュール内部**における閉じた Host ABI v1 登録済みの以下のみとする:
+    1. 閉じた Host ABI v1 に登録されたホスト実装 `impl` メソッド（例: `impl Http for HttpServer effects { Net }` の `listen`）
+    2. 閉じた Host ABI v1 に登録された関連ホストコンストラクタ `fn`（例: `HttpServer.default()`）
+  - 加えて、組み込み `std.*` における 6 つのルート効果（`Env`, `Stdio`, `Fs`, `Net`, `Clock`, `Random`）の操作宣言は、ランタイムが供給する閉じた Host ABI v1 の対応操作と 1 対 1 で対応づけられる（上位標準効果 `std.net.http.Http` の操作自体は通常の `effect` シグネチャであり、`HttpServer` のホスト `impl` を介して接続される）。
+  - 通常のトップレベル `fn` および `actor` メソッドの本体省略は常に構文・意味エラーとし、ユーザーファイルまたは外部依存パッケージにおける本体なし `fn`／`impl` メソッド宣言は **`SHR-HOST-BODY-REQUIRED`** で静的に拒否する。また、組み込み `std.*` 内であっても閉じた Host ABI v1 に未登録の本体なしホスト宣言、あるいはルート効果操作の過不足は **`SHR-HOST-ABI-UNKNOWN`** で静的に拒否する。
   - ホスト境界の具体的なモジュール構成および閉じた Host ABI v1 の全 18 操作一覧は [spec/01_stdlib_and_layers.md](01_stdlib_and_layers.md) を参照。
 - **Host ABI 操作の実行可能 `ensures` 契約と決定論的トラップ**:
   - 閉じた Host ABI 操作は、純粋（`effects {}`）かつ有界・実行可能な `ensures` 述語を宣言できる。述語内では当該操作の仮引数・`result`・定数のみを参照でき、`old(...)` や効果の呼び出しは禁止する（違反は **`SHR-HOST-CONTRACT-001`..`004`** で静的に拒否）。

@@ -59,11 +59,11 @@ flowchart LR
    - パッケージ孤児規則と `(TraitOrEffect, Type)` 一意性（`SHR-IMPL-DUPLICATE`）、`effect` 型の 2 箇所許可リスト、`uses(param)` / `uses(tx)` 来歴追跡、`with` 効果消去、`<effects E>` の `suspends` 非含有単一化、`@sealed` と盲目的シャドーイング、`main()` 未束縛効果検査（`SHR-CHK-MAIN-UNHANDLED`）、`SHR-TEST-CALL` / `SHR-LAYER-TEST-IMPORT` / `SHR-RUN-DEP-MAIN`、`mut` プレースの構文的非重複、`Task<T>` 非流出、`@exclusive` の厳格な `effects {}` を検査する。
 5. **`internal/interp`（参照インタプリタ）**
    - `sir.LinkedModules` および SIR 解決済みテーブル（`ResolvedRefs` / `ResolvedInterps`）のみを用いて動作し、生 `ModuleByPath` 結合参照を行わない。
-   - 閉じた Host ABI v1 の `HostOpID` に基づくホストディスパッチ、MVS 値セマンティクス、スコープ付き効果、`task scope`、`@exclusive` 原子コミット、および全実行時安全チェック（Host ABI `ensures` 違反時の正確な契約節スパン付き `SHR-TRAP-CONTRACT` を含む）の**規範的動作定義**を提供する。
+   - 閉じた Host ABI v1 の全 18 操作を `HostOpID` によりディスパッチし、MVS 値セマンティクス、スコープ付き効果、`task scope`、`@exclusive` 原子コミット、および全実行時安全チェック（Host ABI `ensures` 違反時の正確な契約節スパン付き `SHR-TRAP-CONTRACT` を含む）の**規範的動作定義**を提供する。
    - `sheer run`、`sheer test`（`@test` 隔離実行）、L3 内蔵モデル検査の遷移実行エンジン、および `sheer diff --fail-on-weaken` の SMT 反例実機再実行ゲートとして機能する。
 6. **`internal/codegen`（Stage 0 ブートストラップ・コード生成）**
    - 現行の Stage 0 ブートストラップ段階では、`sir.LinkedModules` と SIR 解決済みテーブルから同一入力に対してバイト単位で同一の Go 1.24+ ソースを出力し静的バイナリを生成する（ビルド決定性）。将来的にバックエンド非依存 IR を経由した独立ネイティブコード生成へ移行する前提で、言語仕様・パッケージ／レイヤー仕様・`internal/sir` へ Go 固有仕様を一切漏らさない。
-   - 純粋組み込み `std.*` モジュール（ホスト束縛ゼロ、例: `std.math`）は通常の Sheer モジュール同様に `shr_mod_std_<slug>.go` として直接コード生成し、Host ABI v1 モジュールはランタイムの型・アダプタ層と `HostOpID` で接続する。効果操作ディスパッチ生成時には実体の組み込み `*sir.Module` を渡すことで、インタプリタと生成バイナリの間で `<std:std/...>:line:col` の `SHR-TRAP-CONTRACT` スパン完全一致を保証する。
+   - 純粋組み込み `std.*` モジュール（ホスト束縛ゼロ、例: `std.math`）は通常の Sheer モジュール同様に `shr_mod_std_<slug>.go` として直接コード生成する一方、Host ABI v1 `std.*` モジュールは `shr_std.go`（ランタイム型・アダプタ層）および `HostOpHttpServerDefault` 経由でブリッジし、`SupportsHostOp` と `SHR-GATE-HOST-001` により `stdembed`・`sir`・`interp`・`codegen` 間の 4 者 18 操作完全一致を機械的に強制する。効果操作ディスパッチ生成時には実体の組み込み `*sir.Module` を渡すことで、インタプリタと生成バイナリの間で `<std:std/...>:line:col` の `SHR-TRAP-CONTRACT` スパン完全一致を保証する。
    - `std.os.*` / `std.time.clock` / `std.random` のルート効果供給（`main()` 宣言分のみ）、`<effects E>` の証拠トンネリング、コールバック効果操作（`Http.listen<effects E>` 等）の呼び出し地点クロージャ shim を生成する。
    - `@exclusive` アクターは排他ロック下で `state` 構造体の $O(1)$ MVS CoW シャローコピーを操作し、正常 return 時のみ原子コミットする。
    - Stage 0 ランタイムのコレクション実装として、`List` / `Bytes` にロックフリー CAS ウォーターマーク CoW バッファ（`shrSliceBuf`：共有時の `set` は誠実な $O(N)$ クローン、ユニーク末尾所有時は償却 $O(1)$ 追記）を採用し、`Map` / `Set` にプロセス単位 `crypto/rand` シード付き SipHash-2-4 の高密度挿入順ハッシュテーブル（順序保存＋HashDoS 耐性）を採用する。
