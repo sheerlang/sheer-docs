@@ -1,6 +1,6 @@
 # Sheer 言語仕様書（Language Specification）
 
-> バージョン: **`v0.0.2`（`M1` コア値サーフェス＆健全性基盤反映・機能拡張およびセルフホスト期を通じて SemVer `0.x.y` 系で継続発展）**
+> バージョン: **`v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 反映・機能拡張およびセルフホスト期を通じて SemVer `0.x.y` 系で継続発展）**
 > 特徴: **単一ソース（`.sheer`）からの上向き仕様抽出・契約検証・決定的なネイティブバイナリ生成**（純粋・透明・妥協のない検証指向プログラミング言語）
 > リポジトリ: 仕様正本 `sheerlang/sheer-docs` ｜ 処理系本体 `sheerlang/sheer`
 
@@ -16,7 +16,7 @@
 6. **上向き仕様抽出（証明ファイルゼロ）**: 単一の `.sheer` ソースコードから、以下の全工程を一気通貫で駆動する。
    - `sheer check`（型・効果・オプショナル汎用レイヤー・MVS・並行・`@sensitive` 公開境界 `SHR-DOC-SENS-001`・`@test` 隔離 `SHR-TEST-CALL` を完全オフラインで静的検証。公開ライブラリ向けの `--as-dependency` およびロック厳格照合 `--locked` に対応）
    - `sheer diff <old> <new> --fail-on-weaken`（VCS 非依存の 2 パス比較＋任意 `--git-base <ref>` 補助［生 Git オブジェクト直接読み出し］。契約弱化・効果拡大・レイヤー変更・依存／`[overrides]`／所有権移転・本番 `with` 結線差分の 1 画面仕様差分監査。`@approved` 等の承認アノテーションや証明承認ロックファイル儀式は不要）
-   - `sheer verify`（到達可能リンク集合 `LinkedModules` 上の L2 単一外部 SMT ソルバ増分 SMT-LIB2 証明［既定 Z3／cvc5 切替可］＋ L3 組み込み有界明示状態モデル検査［任意 `--emit-tla` 直接 TLA+ 出力］）
+   - `sheer verify`（到達可能リンク集合 `LinkedModules` 上の L2 単一外部 SMT ソルバ増分 SMT-LIB2 証明［既定 Z3／cvc5 切替可］＋ L3 組み込み有界明示状態モデル検査［任意 `--emit-tla` 直接 TLA+ 出力］。組み込み標準ライブラリ専用の `--verify-std` モードを備える）
    - `sheer doc` / `sheer spec`（プロトコル中立な Markdown API/仕様書 ＋ 構造化 `SpecGraph` JSON `sheer.specgraph/v2` 抽出。OpenAPI 3.1 / AsyncAPI / GraphQL 等は `SpecGraph` JSON を読む外部ツールが担う）
    - `sheer test`（外部 I/O・OS 効果を型レベルで隔離した決定論テスト）
    - `sheer build`（決定的な単一ネイティブ静的バイナリ生成）
@@ -263,6 +263,22 @@ with { Clock: fixedClock, Db: memDb } {
   - テスト専用ファイル（`*_test.sheer`、本番からインポート不可）ではモック `impl` および `with { Auth: ... }` を自由に記述できる。
   - 本番コードにおける `@sealed` 効果の `impl` 追加・変更は `sheer diff --fail-on-weaken` で **P0** として報告される。
 
+### 4.6 組み込み `std.*` 来歴の偽装不能性と閉じた Host ABI v1 境界
+
+- **偽装不能な組み込み `std.*` 来歴（Provenance）**:
+  - 階層標準ライブラリ `std.*` の各モジュールは、コンパイラに組み込まれた偽装不能な来歴としてロードされる。ユーザーファイルまたは外部依存パッケージが `module std.*` を宣言すること（`SHR-RES-STD-RESERVED`）、および `[dependencies]` / `[overrides]` により `std` 名前空間を上書き・定義すること（`SHR-PKG-NAMESPACE`）はいずれもコンパイル時に拒否する。
+- **本体なしホスト宣言の厳格な閉鎖境界**:
+  - 実装本体を持たないホスト宣言（bodyless declaration）が許可されるのは、**コンパイラ組み込み `std.*` モジュール内部**における以下の 3 種のみとする:
+    1. `effect` 操作宣言（6 つのルート効果 `Env`, `Stdio`, `Fs`, `Net`, `Clock`, `Random` および `Http`）
+    2. 閉じた Host ABI に登録された `impl` メソッド（例: `impl Http for HttpServer effects { Net }` の `listen`）
+    3. 閉じた Host ABI に登録された関連ホストコンストラクタ（例: `HttpServer.default()`）
+  - 通常のトップレベル `fn` および `actor` メソッドの本体省略は常に構文・意味エラーとし、ユーザーファイルまたは外部依存パッケージにおける本体なし関数／メソッド宣言は **`SHR-HOST-BODY-REQUIRED`** で静的に拒否する。また、組み込み `std.*` 内であっても閉じた Host ABI v1 に未登録の本体なし宣言、あるいはルート効果操作の過不足は **`SHR-HOST-ABI-UNKNOWN`** で静的に拒否する。
+  - ホスト境界の具体的なモジュール構成および閉じた Host ABI v1 の全 18 操作一覧は [spec/01_stdlib_and_layers.md](01_stdlib_and_layers.md) を参照。
+- **Host ABI 操作の実行可能 `ensures` 契約と決定論的トラップ**:
+  - 閉じた Host ABI 操作は、純粋（`effects {}`）かつ有界・実行可能な `ensures` 述語を宣言できる。述語内では当該操作の仮引数・`result`・定数のみを参照でき、`old(...)` や効果の呼び出しは禁止する（違反は **`SHR-HOST-CONTRACT-001`..`004`** で静的に拒否）。
+  - 実行時にホスト実装またはユーザー `with` モックが Host ABI 操作の `ensures` を満たさなかった場合、すべての実行バックエンドは当該 `ensures` 契約節のソース位置（スパン）で決定的に **`SHR-TRAP-CONTRACT`** によりトラップする（本番ビルドでも省略しない）。
+  - さらに、ユーザーが Sheer で記述したモック `impl`（`@test` 用モックを含む）については、効果操作が宣言する `ensures` に対する行動部分型を L2 検証器が **`VC-LSP-ENSURES`** として静的に検証する。
+
 ---
 
 ## 5. 構造化並行（`task scope` / `spawn`）と Leaf-Only `@exclusive` アクター
@@ -340,6 +356,12 @@ Sheer はコンパイラ本体に特定の固定レイヤー名をハードコ�
     - ビット演算・非線形ラップ乗算・IEEE-754 ビット変換（`.bitAnd` / `.bitOr` / `.bitXor` / `.shl` / `.shrU` / `.shrS` / `.rotl` / `.rotr` / `.wrappingMul` / `.mulHiU` / `Float64.toBits` / `Float64.fromBits`）は、`int2bv` や `fp.to_ieee_bv` による非健全性を排し、**ガード付き未解釈関数（UF）＋健全な値域公理**でエンコードする（シフト／ローテート範囲条件 `0 <= bits < W` も `VC-AORTE` として検証する）。
     - 文字列値を含む反例モデル（Witness）は、UTF-8 妥当性検証（有効な Unicode スカラー列であることの確認）を経た上で参照インタプリタにより実機再実行確認を行う。
   - **L2 静的証明の明示的境界**: 再帰関数の停止性およびコールスタック上限（`1024`、`SHR-TRAP-STACK-OVERFLOW`）、実行ステップ上限（`SHR-TRAP-STEP-LIMIT`）、キャンセル、ならびに単一呼び出しを跨ぐ `> MaxInt32` 物理メモリ確保超過は、実行時安全チェックとして強制される（L2 静的証明対象外）。具体的には、単一要素の追加である `List.push` および `Bytes.push` は複数回呼び出しによる `> MaxInt32` 長超過を実行時安全チェック（`SHR-TRAP-OVERFLOW`）へ委ねる一方、単一呼び出しで長さの取得または結合を行う `len()` / `append()` / `concat()` は `List` と `Bytes` の双方で一様に `<= MaxInt32` を `VC-AORTE` として静的検証する。`unknown`・タイムアウト・ソルバエラー・ソルバ未検出はいずれも常に失敗（fail-closed）とする。
+- **組み込み標準ライブラリ検証（`sheer verify --verify-std`）と誠実な 3 段階マニフェストモデル**:
+  - `sheer verify --verify-std` は、コンパイラ組み込み `std.*` 全モジュールを 1 対 1 対応の検証マニフェストと照合し（欠落・余剰エントリは fail-closed で拒否）、各モジュールの検証状態を以下の **3 段階** として誠実に報告する。いずれの段階でも、生成された全 VC に反証（refuted）・`unknown`・タイムアウト・エラー・縮退が 1 件でも含まれる場合は fail-closed で失敗とし、黙ってスキップすることや `l2_runtime_checked` を `verified` と偽って報告することを厳禁する。
+    1. **`l2_proved` → 結果 `verified`**: ホスト束縛が 0 件かつ 1 件以上の VC を持つ純粋 Sheer `std.*` モジュール（例: `std.math`）。すべての契約・AoRTE・`VC-VACUITY` が L2 外部 SMT ソルバにより完全証明された状態。
+    2. **`l2_runtime_checked` → 結果 `l2_runtime_checked`**: 1 件以上のホスト束縛を持つ Host ABI `std.*` モジュール（`std.os.{env,io,fs,net}`, `std.time.clock`, `std.random`, `std.net.http`）。宣言されたすべての契約に対して契約本体の AoRTE および **`VC-VACUITY`** 検証を必須強制し（契約付き Host ABI 操作で `VC-VACUITY` が欠落した場合は fail-closed）、ホスト実装側の事後条件は実行時 `SHR-TRAP-CONTRACT` により強制される。決して `verified` としては報告しない。
+    3. **`no_obligations` → 結果 `no_obligations`**: 将来の純粋実装のために予約された空の名前空間プレースホルダ（`std.text`, `std.collections`, `std.encoding`）。ホスト束縛 0 件・関数本体 0 件・契約 0 件・VC 0 件であることを確認して明示報告する。
+  - `--verify-std` は組み込み標準ライブラリ検証の専用モードであり、位置引数ターゲット・`--verify-all`・`--verify-deps`・`--include-tests`・`--locked`・`--emit-tla`・L3 関連オプションとの併用はエラー（終了コード `2`）とする。
 - **L3（組み込み有界明示状態モデル検査 ＋ 任意 TLA+ 出力）**:
   Quint (TLC) / Node.js / JVM への必須外部依存を排し、`effects {}` な **`@exclusive` アクター遷移のみ**を Sheer 内蔵の有界明示状態モデル検査器が **参照インタプリタと同一の意味論**で探索する（アクション `requires` は本体実行前に分離評価し、本体内ヘルパの契約違反とアクション無効化を混同しない）。既定ではルートパッケージのアクターを探索し、到達可能な依存パッケージ由来のアクターは黙って合格扱いにせず **`l3_skipped_dependency`** として明示報告する（依存アクターも探索する場合は **`--verify-deps`**、未到達含む全モジュール検証には **`--verify-all`**、L3 のスキップまたは縮退が残存した場合に fail-closed とするには **`--l3-strict`** を指定する）。非 `@exclusive` オーケストレーション・非有界な外部効果ドメイン・非有界引数ドメイン・状態上限・ステップ上限・キャンセル・未対応アクター形状は黙って切り詰めず、`degraded_to_l2_unbounded_effect_domain` / `degraded_to_l2_non_exclusive_orchestration` / `degraded_to_l2_unbounded_domain` / `degraded_to_l2_bound_cap` / `degraded_to_l2_step_limit` / `degraded_to_l2_cancelled` / `degraded_to_l2_unsupported_actor_shape` として正直に報告する。高度な時相論理検証のために外部モデル検査器を併用したい場合は、任意オプション **`sheer verify --emit-tla <dir>`** により（Quint 経由の再変換を避けて）非規範的な TLA+（`.tla` / `.cfg`）を直接出力できる。
 - **`sheer check` での `@sensitive` 公開境界常時強制と `sheer doc` / `sheer spec`**:

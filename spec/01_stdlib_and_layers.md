@@ -1,5 +1,6 @@
 # Sheer 階層標準ライブラリ・オプショナル汎用アーキテクチャレイヤー・分散外部パッケージ仕様
 
+> バージョン: **`v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 反映）**
 > 本書は、Sheer の階層標準ライブラリ（`std.*`）名前空間設計、オプショナルかつ自由名の汎用アーキテクチャレイヤー仕様（案 A、`sheer.toml` `[layers.<name>]`）、中央レジストリなしの分散外部パッケージ管理仕様（`[dependencies]` / `[overrides]` / 条件付き `sheer.lock`）、および最小言語コアと純粋 Sheer パッケージ・外部ツールの境界を定義する。
 > 本仕様は完全にバックエンド非依存であり、特定のホスト言語・ツールチェインを前提としない。
 
@@ -9,15 +10,16 @@
 
 Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP を単一の `std.os` に混在させる構成）を採用せず、**責務と副作用レベルを明確に分離した階層名前空間**を提供する。
 
-この階層構造により、任意の `[layers.<name>]` 定義において「どの標準名前空間・効果をどの層へ許可するか」を例外ルールゼロの接頭辞パターン（`std.text.*`、`std.time.clock.*`、`std.os.*` 等）だけで表現できる。
+この階層構造により、任意の `[layers.<name>]` 定義において「どの標準名前空間・効果をどの層へ許可するか」を例外ルールゼロの接頭辞・完全一致パターン（`std.math`、`std.text.*`、`std.time.clock.*`、`std.os.*` 等）だけで表現できる。
 
 ### 1.1 標準パッケージ階層一覧
 
 | 階層区分 | 名前空間 | 主な提供要素 | 副作用カテゴリ / 効果 |
 |---|---|---|---|
-| **純粋ユーティリティ** | `std.text.*` | 文字列操作・正規化・フォーマット補助 | 純粋（`effects {}`） |
-| **純粋ユーティリティ** | `std.collections.*` | `List` / `Map` / `Set` 拡張アルゴリズム・ソート・検索 | 純粋（`effects {}`） |
-| **純粋ユーティリティ** | `std.encoding.*` | JSON・Base64・Hex・UTF-8 エンコード／デコード | 純粋（`effects {}`） |
+| **純粋ユーティリティ** | `std.math` | L2 検証済み全域整数補助（`minInt32`, `maxInt32`, `clampInt32`, `absInt32`, `minInt64`, `maxInt64`, `clampInt64`, `absInt64`） | 純粋（`effects {}`、`l2_proved`） |
+| **純粋ユーティリティ** | `std.text.*` | 文字列操作・正規化・フォーマット補助（`v0.0.3` では予約名前空間プレースホルダ、`M3` で純粋 Sheer 拡充） | 純粋（`effects {}`） |
+| **純粋ユーティリティ** | `std.collections.*` | `List` / `Map` / `Set` 拡張アルゴリズム・ソート・検索（`v0.0.3` では予約名前空間プレースホルダ、`M3` で純粋 Sheer 拡充） | 純粋（`effects {}`） |
+| **純粋ユーティリティ** | `std.encoding.*` | JSON・Base64・Hex・UTF-8 エンコード／デコード（`v0.0.3` では予約名前空間プレースホルダ、`M3` で純粋 Sheer 拡充） | 純粋（`effects {}`） |
 | **決定論モック可能ポート** | `std.time.clock` | `Clock` 効果（現在時刻取得等） | スコープ付きポート効果（`Clock`、テスト時は固定値モック可） |
 | **決定論モック可能ポート** | `std.random` | `Random` 効果（乱数・トークン生成等） | スコープ付きポート効果（`Random`、テスト時はシード固定可） |
 | **OS 境界ルート効果** | `std.os.env` | `Env` 効果（環境変数参照） | OS ルート効果（`Env`、`main()` 宣言分のみ供給） |
@@ -30,6 +32,42 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 
 - `std.os.{env, io, fs, net}` は OS カーネル境界に直接接する最小ルート効果群であり、ランタイムは `pub fn main()` が `effects { ... }` に明示宣言したルート効果（および `std.time.clock.Clock` / `std.random.Random`）のみを供給する。
 - 一方、`std.net.http` は `std.os.net.Net` を背景効果として実装された上位プロトコル標準パッケージである。`Http` を `std.os` から分離することで、プロトコル実装の差し替え・ミドルウェア装飾・テスト用インメモリハンドラ結線が一貫した `with { Http: ... }` モデルに収まり、OS ルート効果集合の肥大化を防ぐ。
+
+### 1.3 純粋 Sheer `std.*` モジュールと `std.math` 契約仕様
+
+組み込み標準ライブラリのうち、ホスト束縛を一切持たない純粋 Sheer モジュール（`effects {}`）は通常のユーザーコードと同一の L2 SMT 検証を受け、`sheer verify --verify-std` において **`l2_proved`（`verified`）** として完全証明される（予約済み空名前空間 `std.text` / `std.collections` / `std.encoding` は `no_obligations`）。純粋層（`allow_effects = []`）では、`std.text.*`、`std.collections.*`、`std.encoding.*` と並んで **`std.math`** を `allow_std` に許可することが推奨される。
+
+`v0.0.3` の `std.math` は、オーバーフロー安全かつ L2 完全証明済みの全域整数補助 8 関数（すべて `effects {}`）を提供する。
+
+| 関数 | 事前条件（`requires`） | 事後条件（`ensures`） |
+|---|---|---|
+| `minInt32` / `minInt64` | なし | `result <= a && result <= b && (result == a || result == b)`（2 引数の最小値） |
+| `maxInt32` / `maxInt64` | なし | `result >= a && result >= b && (result == a || result == b)`（2 引数の最大値） |
+| `clampInt32` / `clampInt64` | `lo <= hi` | `result >= lo && result <= hi`（`[lo, hi]` 範囲へのクランプ） |
+| `absInt32` | `x > -2147483648` | `result >= 0 && (result == x || result == -x)` |
+| `absInt64` | `x > -9223372036854775808` | `result >= 0 && (result == x || result == -x)` |
+
+### 1.4 閉じた Host ABI v1 境界（全 18 操作）と `Random.nextBytes` 契約
+
+組み込み `std.*` モジュールのうち、ホストランタイムと直接接続する操作は **閉じた Host ABI v1（全 18 操作）** に厳格限定される。外部パッケージやユーザーモジュールによる `std.*` 名前空間の定義・上書き、および本体なしホスト宣言は静的に禁止される（詳細は [spec/00_language_spec.md](00_language_spec.md) §4.6 を参照）。
+
+| モジュール | 宣言区分 | 閉じた Host ABI v1 操作（計 18 操作） | 操作数 |
+|---|---|---|---|
+| `std.os.env` | 非 `@sealed` ルート効果 `Env` | `get` | 1 |
+| `std.os.io` | 非 `@sealed` ルート効果 `Stdio` | `println`, `print`, `eprintln`, `readLine` | 4 |
+| `std.os.fs` | 非 `@sealed` ルート効果 `Fs` | `readText`, `writeText`, `readBytes`, `writeBytes`, `exists` | 5 |
+| `std.os.net` | 非 `@sealed` ルート効果 `Net` | `connect`, `send` | 2 |
+| `std.time.clock` | 非 `@sealed` ルート効果 `Clock` | `nowMillis` | 1 |
+| `std.random` | 非 `@sealed` ルート効果 `Random` | `nextInt32`, `nextInt64`, `nextBytes` | 3 |
+| `std.net.http` | ホスト関連コンストラクタ＋`impl Http for HttpServer effects { Net }` | `HttpServer.default()`, `HttpServer` の `listen<effects E>` | 2 |
+
+- **ホスト型の直接構築禁止**: `std.net.http.HttpServer` のようなホスト境界アダプタ型は、定義モジュール外での構造体リテラル構築（`HttpServer { ... }`）をコンパイル時に禁止し、正規のホストコンストラクタ `HttpServer.default()` 経由でのみ生成する。
+- **`std.random.Random.nextBytes(length: Int32) -> Bytes` の実行可能 `ensures` 契約**:
+  - 宣言契約: **`ensures (length >= 0 && length <= 67108864) implies result.len() == length`**
+  - 範囲外入力（`length < 0 || length > 67108864`）に対しては、ホスト実装は **`SHR-TRAP-BOUNDS`** で決定的にトラップする。
+  - 有効範囲内（`0 <= length <= 67108864`）で返却バイト長が `length` と一致しない場合、ホスト実装およびユーザー `with` モックの双方について、当該 `ensures` 契約節のスパンで **`SHR-TRAP-CONTRACT`** が決定的に発火する。
+  - ユーザーがモック `impl Random for ...` を定義した場合、L2 検証器は上記 `ensures` に対する行動部分型義務（**`VC-LSP-ENSURES`**）を静的に検証し、契約を満たさないモック実装をコンパイル／検証段階で反証する。
+- **検証マニフェスト上の誠実な分類**: 上記 7 つの Host ABI モジュールは `sheer verify --verify-std` において **`l2_runtime_checked`** として分類され、契約本体の AoRTE および `VC-VACUITY` を必須検証した上で、決して純粋証明済みの `verified` とは混同しない。
 
 ---
 
@@ -116,13 +154,13 @@ ext = { path = "packages/ext" }
 
 [layers.domain]
 paths = ["src/domain/**"]
-allow_std = ["std.text.*", "std.collections.*", "std.encoding.*"]
+allow_std = ["std.math", "std.text.*", "std.collections.*", "std.encoding.*"]
 allow_effects = []
 
 [layers.workflow]
 paths = ["src/workflow/**"]
 depends_on = ["domain"]
-allow_std = ["std.text.*", "std.collections.*", "std.encoding.*", "std.time.clock.*", "std.random.*"]
+allow_std = ["std.math", "std.text.*", "std.collections.*", "std.encoding.*", "std.time.clock.*", "std.random.*"]
 allow_effects = ["suspends", "stateful", "self.*", "std.time.clock.*", "std.random.*"]
 allow_actors = true
 
@@ -152,20 +190,20 @@ ui = { path = "packages/ui" }
 
 [layers.model]
 paths = ["src/model/**"]
-allow_std = ["std.text.*", "std.collections.*", "std.encoding.*"]
+allow_std = ["std.math", "std.text.*", "std.collections.*", "std.encoding.*"]
 allow_effects = []
 
 [layers.state]
 paths = ["src/state/**"]
 depends_on = ["model"]
-allow_std = ["std.text.*", "std.collections.*"]
+allow_std = ["std.math", "std.text.*", "std.collections.*"]
 allow_effects = ["stateful"]
 allow_actors = true
 
 [layers.view]
 paths = ["src/view/**"]
 depends_on = ["model", "state"]
-allow_std = ["std.text.*", "std.collections.*"]
+allow_std = ["std.math", "std.text.*", "std.collections.*"]
 allow_deps = ["ui"]
 allow_effects = ["stateful", "ui.*"]
 allow_actors = true
