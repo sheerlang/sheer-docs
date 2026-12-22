@@ -105,8 +105,8 @@ Sheer は以下の構文・概念を言語仕様から明確に除外する。
 
 ### 3.2 Managed Value Semantics（MVS）・等価性・非重複 `mut`
 
-- **GC 下の Copy-on-Write 値セマンティクス**:
-  すべての `struct`、`enum`、`type`、`List<T>`、`Map<K, V>`、`Set<T>`、`String`、`Bytes` は独立した値セマンティクス（GC 下の CoW）を持つ。共有参照による別名バグおよびデータ競合は構造的に発生しない。コレクション・スライスには `.slice(a..<b)` と `.compact()` を標準提供する。
+- **自動メモリ管理下の Copy-on-Write 値セマンティクス**:
+  すべての `struct`、`enum`、`type`、`List<T>`、`Map<K, V>`、`Set<T>`、`String`、`Bytes` は独立した値セマンティクス（自動メモリ管理下の CoW）を持つ。共有参照による別名バグおよびデータ競合は構造的に発生しない。コレクション・スライスには `.slice(a..<b)` と `.compact()` を標準提供する。
 - **構造的 `==` / `!=` と SMT 合同性の保持**:
   - `==` と `!=` は**上書き不可**とする（`Eq` と `Ord` はコンパイラ自動導出のみ。ユーザーによる `impl Eq` / `impl Ord` は禁止）。
   - `Map<K, V>` および `Set<T>` は決定的な挿入順イテレーションを保証し、**`==` は挿入順込みの構造的等価性**を比較する。これにより SMT-LIB2 上での観測的合同性（$x == y \implies f(x) == f(y)$）を健全に保つ。順序を無視した内容一致比較には明示メソッド `Map.sameEntries(other)` / `Set.sameElements(other)` を用いる。
