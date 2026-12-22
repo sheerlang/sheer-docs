@@ -1,6 +1,6 @@
 # Sheer 階層標準ライブラリ・オプショナル汎用アーキテクチャレイヤー・分散外部パッケージ仕様
 
-> バージョン: **`v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 ＋ `M3-A` 純粋コア `std.*` 15 モジュール拡充反映）**
+> バージョン: **`v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 ＋ `M3-A`／`M3-B` 純粋 `std.*` 23 モジュール拡充反映）**
 > 本書は、Sheer の階層標準ライブラリ（`std.*`）名前空間設計、オプショナルかつ自由名の汎用アーキテクチャレイヤー仕様（案 A、`sheer.toml` `[layers.<name>]`）、中央レジストリなしの分散外部パッケージ管理仕様（`[dependencies]` / `[overrides]` / 条件付き `sheer.lock`）、および最小言語コアと純粋 Sheer パッケージ・外部ツールの境界を定義する。
 > 本仕様は完全にバックエンド非依存であり、特定のホスト言語・ツールチェインを前提としない。
 
@@ -12,9 +12,9 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 
 この階層構造により、任意の `[layers.<name>]` 定義において「どの標準名前空間・効果をどの層へ許可するか」を例外ルールゼロの接頭辞・完全一致パターン（`std.math`、`std.text.*`、`std.time.clock.*`、`std.os.*` 等）だけで表現できる。
 
-### 1.1 標準パッケージ階層一覧（組み込み全 22 モジュール）
+### 1.1 標準パッケージ階層一覧（組み込み全 30 モジュール）
 
-`v0.0.3`（`M3-A` 完了時点）の組み込み標準ライブラリは全 **22 モジュール**で構成され、4 段階の検証マニフェスト（`l2_proved` **5** モジュール・`l2_algo_checked` **10** モジュール・`l2_runtime_checked` **7** モジュール・`no_obligations` **0** モジュール）により各モジュールの検証境界を誠実に管理する。プリミティブ値の書式化・解析は `std.text.conv`、文字列操作は `std.text`、構造化データ符号化は `std.encoding.{json, toml}` に責務分離している（`M2` の予約空プレースホルダ `std.encoding` は `std.encoding.{binary, utf8, hex, base64, json, toml}` へ発展的に置換・廃止済み）。
+`v0.0.3`（`M3-B` 完了時点）の組み込み標準ライブラリは全 **30 モジュール**で構成され、4 段階の検証マニフェスト（`l2_proved` **5** モジュール・`l2_algo_checked` **18** モジュール・`l2_runtime_checked` **7** モジュール・`no_obligations` **0** モジュール）により各モジュールの検証境界を誠実に管理する。プリミティブ値の書式化・解析は `std.text.conv`、文字列操作は `std.text`、構造化データ符号化は `std.encoding.{json, toml, csv}` に責務分離している（`M2` の予約空プレースホルダ `std.encoding` は `std.encoding.{binary, utf8, hex, base64, json, toml, csv}` へ発展的に置換・廃止済み）。
 
 | 階層区分 | モジュール | 主な提供要素 | 副作用 / 検証区分 |
 |---|---|---|---|
@@ -32,7 +32,15 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 | **純粋アルゴリズム** | `std.encoding.base64` | 厳格な RFC 4648 標準／URL セーフ Base64 符号化・復号（パディングあり／なし 8 関数、正規末尾ビット検証付き） | 純粋（`effects {}`、`l2_algo_checked`） |
 | **純粋アルゴリズム** | `std.encoding.json` | 厳格な RFC 8259 JSON パーサ（`MAX_DEPTH = 128`、重複オブジェクトキー・単独サロゲート・非有限数を拒否）、`JsonValue`・型付きアクセサ群、および決定的な正規シリアライザ `stringify` / `stringifyPretty`（有限数のみ、`-0.0` → `"0"`、整数値小数は末尾 `".0"` を省略） | 純粋（`effects {}`、`l2_algo_checked`） |
 | **純粋アルゴリズム** | `std.encoding.toml` | 厳格な TOML v1.0 サブセットパーサ（`MAX_DEPTH = 64`、構造化テーブルパスによる引用符ドット衝突防止、`sheer.toml` 固有の狭小マニフェストサブセットとは独立）、`TomlValue`/`TomlDoc`・型付きアクセサ群、および決定的な正規 `stringify` | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.encoding.csv` | 厳格な RFC 4180 CSV/TSV パーサ＆フォーマッタ（`CsvOptions`［タブおよび印字可能 ASCII 区切り文字］、`defaultOptions`, `parse`, `parseWith`, `parseRecords`, `format`, `formatWith`、単一空フィールド往復保存） | 純粋（`effects {}`、`l2_algo_checked`） |
 | **純粋アルゴリズム** | `std.cli` | 純粋 POSIX Utility Syntax および GNU getopt 風 CLI 仕様検証器（`validateSpec`）・引数パーサ（`parseArgs`：長短・連結オプション、`--` 終端、`-` 標準入力、既定値、反復オプション）・決定的ヘルプ整形（`renderHelp`）・照会補助（`hasFlag`, `getOpt`, `getOptAll`, `getPositional`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.log` | 純粋な構造化ログ整形・レベル判定（`LogLevel`, `LogField`, `LogRecord`, `levelRank`, `levelName`, `parseLevel`, `shouldLog`, `field`、キー検証付き logfmt `formatText`、64 ビット厳密整数 `ts`・ネスト `fields`・重複キー拒否の `formatJson`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.regex` | 線形時間 Unicode スカラー単位 Thompson NFA 正規表現エンジン（`MAX_PATTERN_LEN = 4096`, `MAX_STATES = 4096`, `MAX_REPEAT = 256`, `MAX_NESTING = 128`、明示スタックによる非再帰 ε 閉包、`compile`, `isMatch`, 真のアンカー `isFullMatch`, `find`, `findAll`, `replaceAll`, `split`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.compress.inflate` | 純粋な伸長・チェックサム群（`DEFAULT_MAX_OUTPUT`, `HARD_MAX_OUTPUT`, `adler32`, `crc32`、展開爆弾上限 `maxOutput` 保護付き RFC 1951 `inflateRaw`［末尾バイト厳格拒否］・RFC 1950 `inflateZlib`・RFC 1952 マルチメンバー＆`FHCRC` 検証付き `inflateGzip`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.crypto.constant_time` | アルゴリズム水準で早期リターン分岐を排除した比較・選択補助（`constantTimeEq`, `constantTimeByteEq`, `constantTimeSelect`；ランタイム・コード生成境界のタイミング注意書きを明記） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.crypto.sha256` | FIPS 180-4 ストリーミング 64 バイトブロック処理 SHA-256（`DIGEST_LEN`, `BLOCK_LEN`, `hash`, `hashString`, `hashHex`；入力全体コピーなし） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.crypto.hmac` | RFC 2104 / RFC 4231 HMAC-SHA256 および定数時間検証（`sha256`, `sha256Hex`, `verifySha256`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.crypto.hkdf` | RFC 5869 HKDF-SHA256 鍵導出（`MAX_OUTPUT_LEN = 8160`, `extractSha256`, `expandSha256`, `deriveSha256`） | 純粋（`effects {}`、`l2_algo_checked`） |
 | **決定論モック可能ポート** | `std.time.clock` | `Clock` 効果（現在時刻取得等） | スコープ付きポート効果（`Clock`、テスト時は固定値モック可、`l2_runtime_checked`） |
 | **決定論モック可能ポート** | `std.random` | `Random` 効果（乱数・トークン生成等） | スコープ付きポート効果（`Random`、テスト時はシード固定可、`l2_runtime_checked`） |
 | **OS 境界ルート効果** | `std.os.env` | `Env` 効果（環境変数参照） | OS ルート効果（`Env`、`main()` 宣言分のみ供給、`l2_runtime_checked`） |
@@ -42,7 +50,7 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 | **高位プロトコル標準パッケージ** | `std.net.http` | `Http` 効果、`HttpRequest`、`HttpResponse`、`HttpServer` | 高位標準効果（`Http`、`std.os.net.Net` 上の標準アダプタ、`main()` で `with { Http: HttpServer.default() }` 結線、`l2_runtime_checked`） |
 
 > **将来の標準ライブラリ拡張区分と外部エコシステム境界**:
-> - 純粋アルゴリズム系（`std.crypto.*`, `std.encoding.csv`, `std.regex`, `std.compress.inflate`, `std.log`）および OS プロセス／シグナル境界（`std.os.process`, `std.os.signal`）は `M3-B` / `M3-C` で順次追加する。
+> - OS プロセス／シグナル境界（`std.os.process`, `std.os.signal`）は `M3-C` で設計収束後に追加し、`v0.0.4` へ昇格する。
 > - ストリーミング通信・TLS・HTTP/1.1・WebSocket 等のネットワークプロトコル群は **`std.net.*`**（`M4`）に配置する。
 > - DB・メッセージブローカー・プロトコル特化生成器・GUI コア等のアプリケーション／エコシステム領域（`postgres`, `redis`, `nats`, `openapi`, `ui-core` 等）は標準ライブラリへ入れず、公式およびサードパーティの分散外部パッケージ（`sheerlang/*`、`M5`）として提供する。
 
@@ -53,18 +61,18 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 
 ### 1.3 純粋 Sheer `std.*` モジュールの検証モデルと主要契約仕様
 
-組み込み標準ライブラリのうち、ホスト束縛を一切持たない 15 個の純粋 Sheer モジュールは、検証マニフェスト上 **`l2_proved`（5 モジュール）** と **`l2_algo_checked`（10 モジュール）** に厳格分離される（4 段階検証モデルの規範的定義は [spec/00_language_spec.md](00_language_spec.md) §6.3 を参照）。
+組み込み標準ライブラリのうち、ホスト束縛を一切持たない 23 個の純粋 Sheer モジュールは、検証マニフェスト上 **`l2_proved`（5 モジュール）** と **`l2_algo_checked`（18 モジュール）** に厳格分離される（4 段階検証モデルの規範的定義は [spec/00_language_spec.md](00_language_spec.md) §6.3 を参照）。
 
 - **`l2_proved`（5 モジュール：`std.math`, `std.time.duration`, `std.time.instant`, `std.encoding.binary`, `std.testing`）**:
   - すべての定数初期化子・精錬型・関数契約・ループ不変条件・AoRTE・`VC-VACUITY` が L2 外部 SMT ソルバによって完全証明され、`sheer verify --verify-std` で **`verified`** として報告される。
   - **依存単調性規則（`SHR-STD-MANIFEST-004`）**: `l2_proved` モジュールは `l2_algo_checked` および `l2_runtime_checked` モジュールに依存（インポート／呼び出し）してはならず、`verified` 証明が本体未証明の契約に依拠することを構造的に禁止する（例：`std.time.instant` は `std.time.duration` のみに依存し `std.time.clock` には依存しない。`std.testing` は文字列補間のみを用い `std.text` / `std.text.conv` に依存しない）。
-- **`l2_algo_checked`（10 モジュール：`std.text`, `std.text.conv`, `std.collections`, `std.path`, `std.encoding.{utf8, hex, base64, json, toml}`, `std.cli`）**:
-  - 多重ループ・再帰降下パーサ・任意長多倍長算術（`BigUInt`）等を含む複雑な純粋アルゴリズム群であり、L2 では契約・定数・精錬型の AoRTE および非空虚性（`VC-VACUITY` および `implies` 同時充足）を必須証明しつつ、独立参照オラクルおよび標準仕様テストベクタ（RFC 3629 / RFC 4648 / RFC 8259 / IEEE-754 / TOML v1.0 / POSIX・GNU CLI 規則）に対する網羅的差分検証を必須ゲートとする。
+- **`l2_algo_checked`（18 モジュール：`std.text`, `std.text.conv`, `std.collections`, `std.path`, `std.encoding.{utf8, hex, base64, json, toml, csv}`, `std.cli`, `std.log`, `std.regex`, `std.compress.inflate`, `std.crypto.{constant_time, sha256, hmac, hkdf}`）**:
+  - 多重ループ・再帰降下パーサ・任意長多倍長算術（`BigUInt`）・暗号ハッシュ・Thompson NFA・DEFLATE ハフマン復号等を含む複雑な純粋アルゴリズム群であり、L2 では契約・定数・精錬型の AoRTE および非空虚性（`VC-VACUITY` および `implies` 同時充足）を必須証明しつつ、独立参照オラクルおよび標準仕様テストベクタ（RFC 1950/1951/1952 / RFC 2104 / RFC 3629 / RFC 4180 / RFC 4231 / RFC 4648 / RFC 5869 / RFC 8259 / FIPS 180-4 / IEEE-754 / TOML v1.0 / POSIX・GNU CLI 規則）に対する網羅的差分検証を必須ゲートとする。
   - 宣言された `requires` / `ensures` 契約は実行時にも毎回の呼び出しで `SHR-TRAP-CONTRACT` により強制され、ユーザープログラムの `sheer verify` がこれらの `ensures` を仮定した場合は **`trustedStdContracts`** として明示開示される。決して `verified` と偽って報告しない。
 - **`no_obligations`（0 モジュール）**:
   - `M2` 時点の予約空プレースホルダはすべて実体化またはサブモジュール化により廃止され、現在 `no_obligations` に属するモジュールは 0 件である。
 
-純粋層（`allow_effects = []`）では、用途に応じて `std.math`、`std.text.*`、`std.collections.*`、`std.path`、`std.encoding.*`、`std.time.duration`、`std.time.instant`、`std.cli`、`std.testing` を `allow_std` に許可できる（接頭辞パターン `"std.text.*"` は `std.text` 本体と `std.text.conv` の双方に一致する）。
+純粋層（`allow_effects = []`）では、用途に応じて `std.math`、`std.text.*`、`std.collections.*`、`std.path`、`std.encoding.*`、`std.time.duration`、`std.time.instant`、`std.cli`、`std.log`、`std.regex`、`std.compress.*`、`std.crypto.*`、`std.testing` を `allow_std` に許可できる（接頭辞パターン `"std.text.*"` は `std.text` 本体と `std.text.conv` の双方に一致する）。
 
 #### 主要な純粋 `std.*` モジュールの契約・意味論ハイライト
 
@@ -75,7 +83,10 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 - **`std.text` / `std.text.conv`（`l2_algo_checked`）**: `std.text.repeat`・`padLeft`・`padRight` は 64 MiB 上限の事前条件を備え、`std.text.conv.formatFloat64` は純粋 Sheer `BigUInt` により IEEE-754 最短往復表現を決定的な正規文法（指数 `-4 <= E < 16` では固定小数、整数値は `".0"` 付き、範囲外は小文字 `e` 指数表記、特殊値は `"NaN"`/`"Inf"`/`"-Inf"`）で生成し、`parseFloat64` と厳密往復する。
 - **`std.collections` / `std.path`（`l2_algo_checked`）**: `Deque<T>` は前後 2 スタックにより償却 $O(1)$ 操作とオーバーフローしない `Int64` 戻り値の `len` を提供し、`sortBy`/`binarySearchBy`/`dedupBy`/`map`/`filter`/`fold`/`any`/`all` は効果行変数 `<effects E>` による同期効果多相をサポートする。`std.path` は OS 依存 I/O なしの純粋字句 POSIX パス正規化を行う。
 - **`std.encoding.{utf8, hex, base64, json, toml}`（`l2_algo_checked`）**: すべてのエンコーダ／デコーダは不正入力を黙殺せず `Result` で明示拒否する。`std.encoding.json` は厳格な RFC 8259 準拠に加えて決定的な正規数値出力（有限数のみ、`-0.0` → `"0"`、整数値小数は末尾 `".0"` 除去）を規定し、`std.encoding.toml` は構造化テーブルパス表現により引用符内ドットと階層テーブルの衝突を防止する。
-- **`std.cli`（`l2_algo_checked`）**: OS 環境変数や標準入出力へ一切触れず、`List<String>` の引数配列と `CliSpec` のみから純粋に検証・解析・ヘルプ生成を行う。
+- **`std.cli` / `std.log`（`l2_algo_checked`）**: OS 環境変数・時刻・標準入出力へ一切触れず、`std.cli` は `List<String>` と `CliSpec` のみから純粋に検証・解析・ヘルプ生成を行い、`std.log` は `LogRecord` からキー検証付き logfmt および 64 ビット厳密整数 `ts`・ネスト `fields` 付きの構造化 JSON 行を純粋生成する。
+- **`std.regex`（`l2_algo_checked`）**: Unicode スカラー単位で動作する線形時間 Thompson NFA（非再帰明示スタック ε 閉包、`MAX_STATES = 4096` / `MAX_REPEAT = 256` / `MAX_NESTING = 128`）により破滅的バックトラッキングと UTF-8 バイト分断を構造的に排除する。
+- **`std.compress.inflate`（`l2_algo_checked`）**: 展開爆弾対策の明示出力上限 `maxOutput`（最大 64 MiB）をすべての伸長 API に必須化し、RFC 1951 生 DEFLATE（末尾ゴミ厳格拒否）・RFC 1950 zlib・RFC 1952 マルチメンバー＆`FHCRC` 検証付き gzip を純粋 Sheer で復号する。
+- **`std.crypto.{constant_time, sha256, hmac, hkdf}`（`l2_algo_checked`）**: 入力コピーなしの 64 バイトブロック処理 SHA-256、RFC 2104 HMAC-SHA256、RFC 5869 HKDF-SHA256（最大出力 8,160 バイト契約）、および早期リターン分岐を排除した比較・選択補助を提供する。
 
 ### 1.4 閉じた Host ABI v1 境界（全 18 操作）と `Random.nextBytes` 契約
 

@@ -11,7 +11,7 @@
 
 | 項目 | 概要 |
 |---|---|
-| **ステータス / バージョン** | `v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 ＋ `M3-A` 純粋コア `std.*` 15 モジュール拡充反映・SemVer `0.x.y` 系で継続発展） |
+| **ステータス / バージョン** | `v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 ＋ `M3-A`／`M3-B` 純粋 `std.*` 23 モジュール拡充反映・SemVer `0.x.y` 系で継続発展） |
 | **言語名 / コンセプト** | **Sheer** — 純粋・透明・妥協のない検証指向プログラミング言語 |
 | **拡張子 / マニフェスト / 診断接頭辞** | `.sheer`（テストは `*_test.sheer`） / `sheer.toml` / `SHR-` |
 | **特徴** | 単一ソースからの上向き仕様抽出、Managed Value Semantics、継続なしスコープ付き効果（`effect`/`with`）、Leaf-Only `@exclusive` アクター、決定的なネイティブ静的バイナリ生成 |
@@ -24,7 +24,7 @@
 2. **最小限の語彙**: 式先頭のハード予約語は **15 語のみ**。残りの宣言・効果・契約語は文脈キーワード（31 語）として定義し、`spec/keywords.toml` を単一正本とする。
 3. **散文コメント禁止・構造化意図注釈**: `//` および `/* */` は字句レベルで禁止し、複数行対応の `@doc` / `@why` 属性を第一級 AST ノードとして保持する。
 4. **本番でも実行時安全チェックを省略しない**: 整数オーバーフロー・ゼロ除算・境界チェック・`where` 精錬検証・ホスト境界 `effect` の `ensures` を常に検証する。
-5. **最小言語コア × 階層標準ライブラリ**: 言語コアを最小・汎用に保ち、標準ライブラリは組み込み 22 モジュールの階層パッケージ（`std.math`, `std.text`, `std.text.conv`, `std.collections`, `std.path`, `std.encoding.{binary,utf8,hex,base64,json,toml}`, `std.time.{duration,instant,clock}`, `std.cli`, `std.testing`, `std.random`, `std.os.*`, `std.net.http`）で責務分離する。`Money` や `Uuid` 等の業務ドメイン型は純粋 Sheer パッケージとして提供する。
+5. **最小言語コア × 階層標準ライブラリ**: 言語コアを最小・汎用に保ち、標準ライブラリは組み込み 30 モジュールの階層パッケージ（`std.math`, `std.text`, `std.text.conv`, `std.collections`, `std.path`, `std.encoding.{binary,utf8,hex,base64,json,toml,csv}`, `std.time.{duration,instant,clock}`, `std.cli`, `std.log`, `std.regex`, `std.compress.inflate`, `std.crypto.{constant_time,sha256,hmac,hkdf}`, `std.testing`, `std.random`, `std.os.*`, `std.net.http`）で責務分離する。`Money` や `Uuid` 等の業務ドメイン型は純粋 Sheer パッケージとして提供する。
 6. **プロトコル中立な仕様抽出**: `sheer doc` / `sheer spec` はプロトコルに依存しない Markdown 仕様書と構造化 `SpecGraph` JSON を出力する。OpenAPI 3.1・AsyncAPI・GraphQL 等の特定プロトコル変換は `SpecGraph` JSON を消費する外部エコシステムツールが担う。
 
 ---
@@ -49,7 +49,7 @@
 | ドキュメント | 内容 |
 |---|---|
 | [spec/00_language_spec.md](spec/00_language_spec.md) | **Sheer 言語仕様正本** — 設計原則、語彙（ハード予約語 15・文脈キーワード 31・標準属性 7）、型・MVS・`mut`・メソッド、継続なしスコープ付き効果（`effect` / `with` / `uses` / `@sealed`）、構造化並行（`task scope` / `spawn`）と Leaf-Only `@exclusive` アクター、3 層検証・仕様抽出、エンドツーエンドサンプル |
-| [spec/01_stdlib_and_layers.md](spec/01_stdlib_and_layers.md) | **階層標準ライブラリ・オプショナル汎用レイヤー・分散パッケージ仕様** — 組み込み 22 モジュールの階層 `std.*` 設計と 4 段階検証区分、閉じた Host ABI v1（18 操作）、オプショナル＆自由名の `[layers.<name>]` DAG 仕様、レジストリなし分散パッケージ（`[dependencies]` / `[overrides]` / 条件付き `sheer.lock`）、最小コアと純粋 Sheer 業務ドメインパッケージの境界 |
+| [spec/01_stdlib_and_layers.md](spec/01_stdlib_and_layers.md) | **階層標準ライブラリ・オプショナル汎用レイヤー・分散パッケージ仕様** — 組み込み 30 モジュールの階層 `std.*` 設計と 4 段階検証区分、閉じた Host ABI v1（18 操作）、オプショナル＆自由名の `[layers.<name>]` DAG 仕様、レジストリなし分散パッケージ（`[dependencies]` / `[overrides]` / 条件付き `sheer.lock`）、最小コアと純粋 Sheer 業務ドメインパッケージの境界 |
 | [spec/02_architecture_and_roadmap.md](spec/02_architecture_and_roadmap.md) | **コンパイラ／検証器アーキテクチャ & ロードマップ** — パイプライン設計（`internal/cst` → `sir` → `interp` → `codegen` → `vir`/`verify`/`spec` → 構文凍結後の Lean 4 形式化）、初日導入の逸脱防止 3 本柱（`spec/keywords.toml`・Spec-First・`sheer-gate`）、非目標の明文化 |
 
 ---
