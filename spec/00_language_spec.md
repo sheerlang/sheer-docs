@@ -1,6 +1,6 @@
 # Sheer 言語仕様書（Language Specification）
 
-> バージョン: **`v0.0.1`（初期仕様ベースライン・機能拡張およびセルフホスト期を通じて SemVer `0.x.y` 系で継続発展）**
+> バージョン: **`v0.0.2`（`M1` コア値サーフェス＆健全性基盤反映・機能拡張およびセルフホスト期を通じて SemVer `0.x.y` 系で継続発展）**
 > 特徴: **単一ソース（`.sheer`）からの上向き仕様抽出・契約検証・決定的なネイティブバイナリ生成**（純粋・透明・妥協のない検証指向プログラミング言語）
 > リポジトリ: 仕様正本 `sheerlang/sheer-docs` ｜ 処理系本体 `sheerlang/sheer`
 
@@ -56,7 +56,10 @@ fn  let  mut  self  if  else  match  while  for  in  return  true  false  spawn 
 | `@idempotent` | 冪等性契約の明示（`sheer diff` の仕様差分追跡対象） |
 | `@sealed` | 本番コードでの外部 `impl` および盲目的シャドーイングを全面禁止する高信頼 `effect` 指定 |
 
-> **複数行文字列 `"""..."""` の字句規則**: `"""..."""` は `@doc` / `@why` などの構造化ドキュメント記述に向けた raw 複数行文字列リテラルであり、エスケープ展開および `${...}` 補間を行わない（通常文字列 `"..."` のみがエスケープと `${var.field}` 補間をサポートする）。
+> **整数・文字列リテラルの字句規則（`v0.0.2`）**:
+> - **16 進・2 進整数リテラル（`0x...` / `0b...`）**: 接頭辞は小文字 `0x` / `0b` のみとし、桁間の `_` 区切りを許可する。すべての整数リテラルは**厳密な数学的整数値**として評価し、暗黙の符号なしラップは行わない（対象型 `Int32` / `Int64` の符号付き範囲に収まらないリテラルは静的エラーとし、最上位ビットを立てるビットパターン構築には `Int64.fromHiLo` 等を用いる）。`sheer fmt` は 16 進桁 `A-F` を大文字に正規化する。
+> - **Unicode スカラーエスケープ（`\u{...}`）**: 通常文字列 `"..."` では `\u{1..6 桁の 16 進数}` による Unicode スカラー値エスケープをサポートする。サロゲート領域（`0xD800..0xDFFF`）および `0x10FFFF` 超の値は字句エラーとして拒否する。
+> - **複数行文字列 `"""..."""`**: `@doc` / `@why` などの構造化ドキュメント記述に向けた raw 複数行文字列リテラルであり、エスケープ展開（`\u{...}` を含む）および `${...}` 補間を行わない（通常文字列 `"..."` のみがエスケープと `${var.field}` 補間をサポートする）。
 
 ### 2.4 意図的に存在しない構文・機能
 
@@ -72,7 +75,7 @@ Sheer は以下の構文・概念を言語仕様から明確に除外する。
 
 - **区切り記号は `.` のみ**: `Tier.Vip`、`List.new()`、`Clock.nowMillis()`、`std.time.clock.{Clock}`。
 - **Prelude 型・コンストラクタ（暗黙インポート）**:
-  `Unit`, `Bool`, `Int32`, `Int64`, `Float64`, `String`, `Bytes`, `Range<T>` (`a..<b`), `List<T>`, `Map<K, V>`, `Set<T>`, `Option<T>` (`Some`, `None`), `Result<T, E>` (`Ok`, `Err`), `Task<T>`。
+  `Unit`, `Bool`, `Int32`, `Int64`, `Float64`, `String`, `Bytes`, `Range<T>` (`a..<b`), `List<T>`, `Map<K, V>`, `MapEntry<K, V>`（`pub struct MapEntry<K, V> { pub key: K, pub value: V }`）, `Set<T>`, `Option<T>` (`Some`, `None`), `Result<T, E>` (`Ok`, `Err`), `Task<T>`。
 
 ---
 
@@ -103,13 +106,16 @@ Sheer は以下の構文・概念を言語仕様から明確に除外する。
    ```
    透過エイリアスは存在しない。構築は自動生成される `DiscountPct.from(v) -> Result<DiscountPct, String>`、内部値の取り出しは `.value()` を用いる。
 
+- **帰納的充足検査（Inductive Inhabitation Checking、`SHR-TYPE-UNINHABITED`）**:
+  すべての再帰的な名目型（`struct` / `enum` / `type` / `actor` — `actor` の `state` フィールドおよび具象ジェネリックインスタンス化を含む）は、少なくとも 1 つの有限な基底値（ground value）を持たなければならない。空の `List<T>` / `Map<K, V>` / `Set<T>` / `Option<T>`（`None`）および関数型は有限な循環遮断子（grounded cycle-breaker）として機能する一方、有限基底値を持たない直接・相互再帰型はコンパイル時に **`SHR-TYPE-UNINHABITED`** で拒否する。
+
 ### 3.2 Managed Value Semantics（MVS）・等価性・非重複 `mut`
 
 - **自動メモリ管理下の Copy-on-Write 値セマンティクス**:
   すべての `struct`、`enum`、`type`、`List<T>`、`Map<K, V>`、`Set<T>`、`String`、`Bytes` は独立した値セマンティクス（自動メモリ管理下の CoW）を持つ。共有参照による別名バグおよびデータ競合は構造的に発生しない。コレクション・スライスには `.slice(a..<b)` と `.compact()` を標準提供する。
 - **構造的 `==` / `!=` と SMT 合同性の保持**:
   - `==` と `!=` は**上書き不可**とする（`Eq` と `Ord` はコンパイラ自動導出のみ。ユーザーによる `impl Eq` / `impl Ord` は禁止）。
-  - `Map<K, V>` および `Set<T>` は決定的な挿入順イテレーションを保証し、**`==` は挿入順込みの構造的等価性**を比較する。これにより SMT-LIB2 上での観測的合同性（$x == y \implies f(x) == f(y)$）を健全に保つ。順序を無視した内容一致比較には明示メソッド `Map.sameEntries(other)` / `Set.sameElements(other)` を用いる。
+  - `Map<K, V>` および `Set<T>` は決定的な挿入順イテレーション・**挿入順込みの構造的 `==`**・順序依存の構造的ハッシュ計算を保証する（SMT-LIB2 上での観測的合同性 $x == y \implies f(x) == f(y)$ を健全に維持するため）。同時に HashDoS 耐性のため、ランタイム実装は**プロセス起動ごとに暗号論的乱数で生成するハッシュシード**を必須とする（シードは内部ハッシュ表の配置のみに用い、イテレーション順や観測可能な等価性には影響しない）。順序を無視した内容一致比較には明示メソッド `Map.sameEntries(other)` / `Set.sameElements(other)` を用いる。
   - `Float64`（および `Float64` を推移的に含む型）は IEEE-754 の `==` / `!=` をサポートする（SMT へは論理 `=` ではなく成分ごとの `fp.eq` に変換）が、**`Eq` および `Ord` を満たさない**（`Map` のキーや `Set` の要素にできない）。
 - **可変性キーワード `mut` の統一と構文的非重複**:
   - ローカル変数 `let mut x = 0`、仮引数 `mut x: T`、呼び出し実引数 `f(mut x)`（2 引数以上なら `f(a: mut x, b: 1)`）を `mut` 1 語で統一する。
@@ -153,7 +159,7 @@ Sheer は以下の構文・概念を言語仕様から明確に除外する。
   - `return` および後置 `?` は、**最内の囲む `fn` またはクロージャ**から脱出する（`if`、`match`、`with`、`task scope` は透過）。
   - `spawn { ... }` 本体直下（ネストしたクロージャ外）での `return` および `?` は**コンパイルエラー**とする。子タスクは `Result<T, E>` をタスク戻り値として返し（`Task<Result<T, E>>`）、親スコープが `t.await?` で失敗を伝播する。
 - **制御構文・リテラル・文法非曖昧化**:
-  - `if cond { a } else { b }`、網羅的 `match expr { A | B => ..., C(x) => ... }`（OR パターン対応）、`while cond { ... }`、`for item in collection { ... }`（`for i in 0..<n` 含む）。
+  - `if cond { a } else { b }`、網羅的 `match expr { A | B => ..., C(x) => ... }`（OR パターン対応）、`while cond { ... }`、`for item in collection { ... }`（`for i in 0..<n` 含む）。`Map<K, V>` に対する `for entry in map { ... }` および有界量化子 `forall entry in map ...` / `exists entry in map ...` は、決定的な挿入順で `MapEntry<K, V>`（`entry.key`, `entry.value`）を列挙する。
   - 式ブロック（`if`/`match`/`with`/`task scope`/`spawn`）は末尾の式を値として返し、値を返す `fn` 本体は明示的な `return` を用いる。
   - **`if` / `while` / `for` / `match` ヘッダおよび契約節（`requires` / `ensures` / `invariant` / `decreases` / `where`）では裸の `struct` リテラルを禁止**する（必要な場合は `(Point { x: 1, y: 2 })` と括弧で囲むことで 100% LL(1) を保証する）。
   - 文専用の複合代入 `+=`, `-=`、リストリテラル `[1, 2, 3]`、識別子／フィールドパス限定の文字列補間 `"${var.field}"`、クロージャ引数型推論 `(x) => x > 1` をサポートする。
@@ -161,6 +167,14 @@ Sheer は以下の構文・概念を言語仕様から明確に除外する。
   - `fn` および `actor` コンストラクタ／メソッドでは `(...)`（および `-> Ret`）の後、本体 `{` の前に `requires` / `ensures` を置く。`ensures` 内では文脈キーワード **`result`** が戻り値を参照する（`ensures` を持つ `fn` の引数名に `result` は使用不可）。
   - `while` / `for` ループでは `{` の直前に 0 個以上の `invariant` 節と任意の `decreases` 節を記述できる。
   - `actor` 状態不変条件 `invariant` は `actor` 本体内の `state` 宣言直後に配置する。
+- **Prelude コア値演算（`v0.0.2`）**:
+  純粋 Sheer で実装される標準ライブラリ（`std.*`）の土台として、以下の最小限の純粋値演算（すべて `effects {}`）を Prelude に提供する。通常の算術演算子 `+` / `-` / `*` は引き続きオーバーフロー時に必ずトラップする。
+  - **明示的ラップ算術・数値変換**: `Int32` / `Int64` の `.wrappingAdd(other)` / `.wrappingSub(other)` / `.wrappingMul(other)` / `.toFloat64()`、`Int64` の `.mulHiU(other)`（符号なし 64×64 乗算の上位 64 ビット）・`Int64.fromInt32(v)`・`Int64.fromInt32Unsigned(v)`・`Int64.fromHiLo(hi:, lo:)`、`Int32` の `Int32.truncFrom(v)`・`Int32.tryFrom(v) -> Option<Int32>`。
+  - **ビット演算（`Int32` / `Int64`）**: `.bitAnd(other)` / `.bitOr(other)` / `.bitXor(other)` / `.bitNot()` / `.shl(bits)` / `.shrU(bits)` / `.shrS(bits)` / `.rotl(bits)` / `.rotr(bits)`。シフト／ローテート量 `bits: Int32` は $0 \le \text{bits} < W$（$W \in \{32, 64\}$）を要求し、範囲外は **`SHR-TRAP-BOUNDS`** でトラップする。
+  - **IEEE-754 `Float64` ビット変換・分類**: `.toBits() -> Int64` および `Float64.fromBits(bits) -> Float64` は、プラットフォーム・バックエンド間の決定性と合同性を保つため、**入出力双方で NaN を単一の正規 quiet NaN（`0x7FF8000000000000`）へ正規化**する。あわせて `.isNaN()` / `.isInfinite()` / `.isFinite()` を提供する。
+  - **`String` プリミティブ**: UTF-8 スカラー境界検査付き `.slice(range)`、`.byteAt(index) -> Int32` / `.getByte(index) -> Option<Int32>`、`.toBytes() -> Bytes`、`String.fromUtf8(bytes) -> Result<String, String>`、`.endsWith(suffix)`、`.indexOf(substr) -> Option<Int32>`、および非空区切り／検索パターンを要求する `.split(sep)` / `.replace(old:, new:)`（空の `sep` / `old` は **`SHR-TRAP-BOUNDS`** でトラップ）。
+  - **`Bytes` プリミティブ**: `Bytes.new()`、`Bytes.withCapacity(capacity)`（上限 64 MiB）、`Bytes.fromList(items) -> Result<Bytes, String>`（各要素 `0..=255` を検証）、`.get(index) -> Option<Int32>`、`.byteAt(index) -> Int32`、`.push(byte)`（`mut self`）、`.append(other)`（`mut self`）、`.concat(other) -> Bytes`、`.isEmpty()`。
+  - **`List<T>` / `Map<K, V>` / `Option<T>` / `Result<T, E>` プリミティブ**: `List` に `.pop() -> Option<T>` / `.append(other)` / `.concat(other)` / `.clear()`、`Map` に決定的な挿入順で返す `.keys() -> List<K>` / `.values() -> List<V>` / `.entries() -> List<MapEntry<K, V>>`、`Option` に `.isSome()` / `.isNone()` / `.unwrapOr(fallback)`、`Result` に `.isOk()` / `.isErr()` / `.ok() -> Option<T>` / `.err() -> Option<E>` / `.unwrapOr(fallback)`。
 
 ---
 
@@ -319,6 +333,10 @@ Sheer はコンパイラ本体に特定の固定レイヤー名をハードコ�
   - **`VC-VACUITY`**: 関数／メソッド `requires`、`effect`/`interface` の `requires`・`ensures`、`actor` コンストラクタ `requires`＋初期 `invariant`、`type ... where` の充足可能性。
   - **契約・AoRTE・不変条件・行動部分型**: `VC-REQUIRES`（関数値として渡される名前付き関数の事前条件検査を含む）、`VC-ENSURES`（`result` / `old(...)`）、ループ `invariant` 帰納と `decreases` 停止性、`VC-AORTE`（整数オーバーフロー・ゼロ除算・配列境界・`const` 初期化子・`where` 述語本体）、`actor` 初期化および `@exclusive` 不変条件保存（呼び出し側では並行 `@exclusive` 呼び出しごとに不変条件を満たす新鮮な `(s_pre, s_post)` スナップショットでモデル化）、`impl` の `effect` 契約に対する行動部分型（位置照合）。
   - **純粋契約ヘルパ展開と量化子制限**: 契約内で呼ばれる純粋ヘルパおよび `const` は本体定義でインライン展開し、再帰（`SHR-VERIFY-CONTRACT-RECURSION`）やループ（`SHR-VERIFY-CONTRACT-LOOP`）は fail-closed 拒否する。量化子（`forall` / `exists`）本体は純粋述語（`effects {}`）でなければならず、代入・`mut` 引数・`mut self` メソッド呼び出し・`return`・`?` の使用は意味解析（`internal/sir`、`SHR-CONTRACT-IMPURE`）で禁止する。ドメインのない量化子も fail-closed 拒否する（`SHR-VERIFY-UNBOUNDED-QUANTIFIER`）。
+  - **`M1` コア値演算の L2 SMT エンコーディングと UTF-8 反例確認**:
+    - 線形整数・文字列演算（`wrappingAdd` / `wrappingSub` / `bitNot` / 整数変換 / `Int64.fromHiLo` / `Int32.truncFrom` / `String.replace`）は、厳密な線形 `QF_LIA`（および文字列理論）制約としてエンコードする。
+    - ビット演算・非線形ラップ乗算・IEEE-754 ビット変換（`.bitAnd` / `.bitOr` / `.bitXor` / `.shl` / `.shrU` / `.shrS` / `.rotl` / `.rotr` / `.wrappingMul` / `.mulHiU` / `Float64.toBits` / `Float64.fromBits`）は、`int2bv` や `fp.to_ieee_bv` による非健全性を排し、**ガード付き未解釈関数（UF）＋健全な値域公理**でエンコードする（シフト／ローテート範囲条件 `0 <= bits < W` も `VC-AORTE` として検証する）。
+    - 文字列値を含む反例モデル（Witness）は、UTF-8 妥当性検証（有効な Unicode スカラー列であることの確認）を経た上で参照インタプリタにより実機再実行確認を行う。
   - **L2 静的証明の明示的境界**: 再帰関数の停止性およびコールスタック上限（`1024`、`SHR-TRAP-STACK-OVERFLOW`）、実行ステップ上限（`SHR-TRAP-STEP-LIMIT`）、キャンセル、ならびに単一呼び出しを跨ぐ `> MaxInt32` 物理メモリ確保超過は、実行時安全チェックとして強制される（L2 静的証明対象外）。`unknown`・タイムアウト・ソルバエラー・ソルバ未検出はいずれも常に失敗（fail-closed）とする。
 - **L3（組み込み有界明示状態モデル検査 ＋ 任意 TLA+ 出力）**:
   Quint (TLC) / Node.js / JVM への必須外部依存を排し、`effects {}` な **`@exclusive` アクター遷移のみ**を Sheer 内蔵の有界明示状態モデル検査器が **参照インタプリタと同一の意味論**で探索する（アクション `requires` は本体実行前に分離評価し、本体内ヘルパの契約違反とアクション無効化を混同しない）。既定ではルートパッケージのアクターを探索し、到達可能な依存パッケージ由来のアクターは黙って合格扱いにせず **`l3_skipped_dependency`** として明示報告する（依存アクターも探索する場合は **`--verify-deps`**、未到達含む全モジュール検証には **`--verify-all`**、L3 のスキップまたは縮退が残存した場合に fail-closed とするには **`--l3-strict`** を指定する）。非 `@exclusive` オーケストレーション・非有界な外部効果ドメイン・非有界引数ドメイン・状態上限・ステップ上限・キャンセル・未対応アクター形状は黙って切り詰めず、`degraded_to_l2_unbounded_effect_domain` / `degraded_to_l2_non_exclusive_orchestration` / `degraded_to_l2_unbounded_domain` / `degraded_to_l2_bound_cap` / `degraded_to_l2_step_limit` / `degraded_to_l2_cancelled` / `degraded_to_l2_unsupported_actor_shape` として正直に報告する。高度な時相論理検証のために外部モデル検査器を併用したい場合は、任意オプション **`sheer verify --emit-tla <dir>`** により（Quint 経由の再変換を避けて）非規範的な TLA+（`.tla` / `.cfg`）を直接出力できる。

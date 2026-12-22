@@ -313,7 +313,8 @@ Sheer は言語コア（コンパイラ・Prelude）を最小限の汎用プリ�
 ### 4.1 言語コア（Prelude）に留めるもの
 
 - プリミティブ値型: `Unit`, `Bool`, `Int32`, `Int64`, `Float64`, `String`, `Bytes`
-- 汎用コレクション・代数型: `Range<T>`, `List<T>`, `Map<K, V>`, `Set<T>`, `Option<T>`, `Result<T, E>`, `Task<T>`
+- 汎用コレクション・代数型: `Range<T>`, `List<T>`, `Map<K, V>`, `MapEntry<K, V>`, `Set<T>`, `Option<T>`, `Result<T, E>`, `Task<T>`
+- コア値プリミティブ演算: オーバーフロー安全算術を補完する明示的ラップ演算・数値変換（`wrappingAdd` / `wrappingSub` / `wrappingMul`, `mulHiU`, `fromHiLo`, `fromInt32`, `fromInt32Unsigned`, `truncFrom`, `tryFrom`, `toFloat64`）、ビット演算（`bitAnd` / `bitOr` / `bitXor` / `bitNot` / `shl` / `shrU` / `shrS` / `rotl` / `rotr`）、正規化 NaN 付き `Float64.toBits` / `fromBits`・分類メソッド、UTF-8 境界検査付き `String` および `Bytes` / `List` / `Map` / `Option` / `Result` の最小プリミティブ演算（純粋 Sheer 製 `std.*`［`M2`–`M3`］をコンパイラ肥大化なしで実装するための基盤として Prelude に留める）
 - 構造的等価性／順序導出（`Eq`, `Ord`）および精錬ラップ型 `type Name(Inner) where ...`
 
 ### 4.2 純粋 Sheer パッケージとして提供するもの
