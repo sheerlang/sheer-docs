@@ -1,6 +1,6 @@
 # Sheer 階層標準ライブラリ・オプショナル汎用アーキテクチャレイヤー・分散外部パッケージ仕様
 
-> バージョン: **`v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 反映）**
+> バージョン: **`v0.0.3`（`M2` 組み込み `std.*` ローダ＆閉じた Host ABI v1 ＋ `M3-A` 純粋コア `std.*` 15 モジュール拡充反映）**
 > 本書は、Sheer の階層標準ライブラリ（`std.*`）名前空間設計、オプショナルかつ自由名の汎用アーキテクチャレイヤー仕様（案 A、`sheer.toml` `[layers.<name>]`）、中央レジストリなしの分散外部パッケージ管理仕様（`[dependencies]` / `[overrides]` / 条件付き `sheer.lock`）、および最小言語コアと純粋 Sheer パッケージ・外部ツールの境界を定義する。
 > 本仕様は完全にバックエンド非依存であり、特定のホスト言語・ツールチェインを前提としない。
 
@@ -12,40 +12,70 @@ Sheer はフラットな標準ライブラリ配置（例: OS・時刻・HTTP �
 
 この階層構造により、任意の `[layers.<name>]` 定義において「どの標準名前空間・効果をどの層へ許可するか」を例外ルールゼロの接頭辞・完全一致パターン（`std.math`、`std.text.*`、`std.time.clock.*`、`std.os.*` 等）だけで表現できる。
 
-### 1.1 標準パッケージ階層一覧
+### 1.1 標準パッケージ階層一覧（組み込み全 22 モジュール）
 
-| 階層区分 | 名前空間 | 主な提供要素 | 副作用カテゴリ / 効果 |
+`v0.0.3`（`M3-A` 完了時点）の組み込み標準ライブラリは全 **22 モジュール**で構成され、4 段階の検証マニフェスト（`l2_proved` **5** モジュール・`l2_algo_checked` **10** モジュール・`l2_runtime_checked` **7** モジュール・`no_obligations` **0** モジュール）により各モジュールの検証境界を誠実に管理する。プリミティブ値の書式化・解析は `std.text.conv`、文字列操作は `std.text`、構造化データ符号化は `std.encoding.{json, toml}` に責務分離している（`M2` の予約空プレースホルダ `std.encoding` は `std.encoding.{binary, utf8, hex, base64, json, toml}` へ発展的に置換・廃止済み）。
+
+| 階層区分 | モジュール | 主な提供要素 | 副作用 / 検証区分 |
 |---|---|---|---|
-| **純粋ユーティリティ** | `std.math` | L2 検証済み全域整数補助（`minInt32`, `maxInt32`, `clampInt32`, `absInt32`, `minInt64`, `maxInt64`, `clampInt64`, `absInt64`） | 純粋（`effects {}`、`l2_proved`） |
-| **純粋ユーティリティ** | `std.text.*` | 文字列操作・正規化・フォーマット補助（`v0.0.3` では予約名前空間プレースホルダ、`M3` で純粋 Sheer 拡充） | 純粋（`effects {}`） |
-| **純粋ユーティリティ** | `std.collections.*` | `List` / `Map` / `Set` 拡張アルゴリズム・ソート・検索（`v0.0.3` では予約名前空間プレースホルダ、`M3` で純粋 Sheer 拡充） | 純粋（`effects {}`） |
-| **純粋ユーティリティ** | `std.encoding.*` | JSON・Base64・Hex・UTF-8 エンコード／デコード（`v0.0.3` では予約名前空間プレースホルダ、`M3` で純粋 Sheer 拡充） | 純粋（`effects {}`） |
-| **決定論モック可能ポート** | `std.time.clock` | `Clock` 効果（現在時刻取得等） | スコープ付きポート効果（`Clock`、テスト時は固定値モック可） |
-| **決定論モック可能ポート** | `std.random` | `Random` 効果（乱数・トークン生成等） | スコープ付きポート効果（`Random`、テスト時はシード固定可） |
-| **OS 境界ルート効果** | `std.os.env` | `Env` 効果（環境変数参照） | OS ルート効果（`Env`、`main()` 宣言分のみ供給） |
-| **OS 境界ルート効果** | `std.os.io` | `Stdio` 効果（標準入出力・標準エラー出力） | OS ルート効果（`Stdio`、`main()` 宣言分のみ供給） |
-| **OS 境界ルート効果** | `std.os.fs` | `Fs` 効果（ファイルシステム操作） | OS ルート効果（`Fs`、`main()` 宣言分のみ供給） |
-| **OS 境界ルート効果** | `std.os.net` | `Net` 効果（TCP / TLS 等の低位ネットワーク I/O） | OS ルート効果（`Net`、`main()` 宣言分のみ供給） |
-| **高位プロトコル標準パッケージ** | `std.net.http` | `Http` 効果、`HttpRequest`、`HttpResponse`、`HttpServer` | 高位標準効果（`Http`、`std.os.net.Net` 上の標準アダプタ、`main()` で `with { Http: HttpServer.default() }` 結線） |
+| **純粋ユーティリティ** | `std.math` | `Int32`/`Int64` の `min`/`max`/`clamp`/`abs`/`sign`、`absDiffInt32`、`checkedAbsDiffInt64`、`checkedAdd`/`checkedSub`/`checkedMul`、ユークリッド除算・剰余（`divEuclid`/`remEuclid`）、`gcdInt32`/`gcdInt64`、`checkedPowInt64`、IEEE-754 `Float64` の `absFloat64`/`minFloat64`/`maxFloat64`/`clampFloat64`（全 29 関数） | 純粋（`effects {}`、`l2_proved`） |
+| **純粋ユーティリティ** | `std.time.duration` | `Duration` 値型・定数群（`MILLIS_PER_*`, `MAX_*`/`MIN_*`）、生成（`zero`/`fromMillis`/`fromSecs`/`fromMinutes`/`fromHours` および `checkedFrom*`）、正確なアクセサ（`asMillis`/`asSecsTrunc`）、符号判定・`checkedAbs`・加減算（通常/`checked`/`saturating`）・`cmp` | 純粋（`effects {}`、`l2_proved`） |
+| **純粋ユーティリティ** | `std.time.instant` | エポックミリ秒時刻値 `Instant`（`std.time.duration` のみに依存し `Clock` 効果から独立）：`fromEpochMillis`/`epochMillis`、`add`/`sub`/`diff`、`checkedAdd`/`checkedSub`/`checkedDiff`、`isBefore`/`isAfter`/`cmp` | 純粋（`effects {}`、`l2_proved`） |
+| **純粋ユーティリティ** | `std.encoding.binary` | 固定幅 Big-Endian / Little-Endian バイナリ読み書き（`readUInt16BE/LE`, `readInt32BE/LE`, `readInt64BE/LE`, `encode*`, `append*`, `writeInt32BE/LE`, `writeInt64BE/LE`） | 純粋（`effects {}`、`l2_proved`） |
+| **純粋ユーティリティ** | `std.testing` | `Result` を返す純粋アサーション補助（`fail`, `assertTrue`, `assertFalse`, `assertEq`, `assertNe`, `assertFloatBits`, `assertOk`, `assertErr`, `assertSome`, `assertNone`）。非制約ジェネリック型は `match` ベース契約で検証し文字列補間のみ使用 | 純粋（`effects {}`、`l2_proved`） |
+| **純粋アルゴリズム** | `std.text` | ASCII バイト述語群、`StringPair`、`join`、`repeat`（64 MiB 積上限付き）、`padLeft`/`padRight`、`trimStart`/`trimEnd`/`trimPrefix`/`trimSuffix`、`toUpperAscii`/`toLowerAscii`/`eqIgnoreAsciiCase`、`lines`、`splitOnce`、`lastIndexOf`、`countOccurrences` | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.text.conv` | プリミティブ値の書式化・解析：`formatBool`/`parseBool`、`formatInt32`/`formatInt64`（10 進および任意基数 `Radix`）、`parseInt32`/`parseInt64`（同）、純粋 Sheer `BigUInt`（基数 $2^{28}$）による IEEE-754 `Float64` 最短往復書式化 `formatFloat64` および厳密 10 進解析 `parseFloat64` | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.collections` | `Pair<A, B>`、`SearchResult`、2 スタック償却 $O(1)$ `Deque<T>`（オーバーフローしない `Int64` 戻り値の `len` 付き）、`reverse`、反復安定マージソート（`sort`, `sortInt32/64/String`, 効果多相 `sortBy<T, effects E>`）、`isSorted`、最左二分探索（`binarySearch*`）、`dedup`/`dedupConsecutive`/`dedupBy`、`chunk`、`zip`、効果多相コンビネータ（`map`/`filter`/`fold`/`any`/`all`） | 純粋／効果多相（`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.path` | 字句的な POSIX スラッシュ正規化パス操作（`normalizeSlashes`, `isAbs`, `splitSegments`, `clean`, `join`, `joinAll`, `dir`, `base`, `ext`, `stem`, `hasTraversal`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.encoding.utf8` | 厳格な RFC 3629 UTF-8 スカラー符号化・復号（`REPLACEMENT_SCALAR`, `MAX_SCALAR`, `Utf8Scalar`, `isValidScalar`, `scalarByteLen`, オーバーフロー安全な境界契約付き `decodeScalarAt`, `isValid`, `encodeScalar`, `decodeScalars`, `encodeScalars`, `scalarCount`）および最大部分列 U+FFFD 置換復号 `decodeLossy` | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.encoding.hex` | 厳格な RFC 4648 base16 16 進符号化・復号（`encode`, `encodeUpper`, `decode`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.encoding.base64` | 厳格な RFC 4648 標準／URL セーフ Base64 符号化・復号（パディングあり／なし 8 関数、正規末尾ビット検証付き） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.encoding.json` | 厳格な RFC 8259 JSON パーサ（`MAX_DEPTH = 128`、重複オブジェクトキー・単独サロゲート・非有限数を拒否）、`JsonValue`・型付きアクセサ群、および決定的な正規シリアライザ `stringify` / `stringifyPretty`（有限数のみ、`-0.0` → `"0"`、整数値小数は末尾 `".0"` を省略） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.encoding.toml` | 厳格な TOML v1.0 サブセットパーサ（`MAX_DEPTH = 64`、構造化テーブルパスによる引用符ドット衝突防止、`sheer.toml` 固有の狭小マニフェストサブセットとは独立）、`TomlValue`/`TomlDoc`・型付きアクセサ群、および決定的な正規 `stringify` | 純粋（`effects {}`、`l2_algo_checked`） |
+| **純粋アルゴリズム** | `std.cli` | 純粋 POSIX Utility Syntax および GNU getopt 風 CLI 仕様検証器（`validateSpec`）・引数パーサ（`parseArgs`：長短・連結オプション、`--` 終端、`-` 標準入力、既定値、反復オプション）・決定的ヘルプ整形（`renderHelp`）・照会補助（`hasFlag`, `getOpt`, `getOptAll`, `getPositional`） | 純粋（`effects {}`、`l2_algo_checked`） |
+| **決定論モック可能ポート** | `std.time.clock` | `Clock` 効果（現在時刻取得等） | スコープ付きポート効果（`Clock`、テスト時は固定値モック可、`l2_runtime_checked`） |
+| **決定論モック可能ポート** | `std.random` | `Random` 効果（乱数・トークン生成等） | スコープ付きポート効果（`Random`、テスト時はシード固定可、`l2_runtime_checked`） |
+| **OS 境界ルート効果** | `std.os.env` | `Env` 効果（環境変数参照） | OS ルート効果（`Env`、`main()` 宣言分のみ供給、`l2_runtime_checked`） |
+| **OS 境界ルート効果** | `std.os.io` | `Stdio` 効果（標準入出力・標準エラー出力） | OS ルート効果（`Stdio`、`main()` 宣言分のみ供給、`l2_runtime_checked`） |
+| **OS 境界ルート効果** | `std.os.fs` | `Fs` 効果（ファイルシステム操作） | OS ルート効果（`Fs`、`main()` 宣言分のみ供給、`l2_runtime_checked`） |
+| **OS 境界ルート効果** | `std.os.net` | `Net` 効果（TCP / TLS 等の低位ネットワーク I/O） | OS ルート効果（`Net`、`main()` 宣言分のみ供給、`l2_runtime_checked`） |
+| **高位プロトコル標準パッケージ** | `std.net.http` | `Http` 効果、`HttpRequest`、`HttpResponse`、`HttpServer` | 高位標準効果（`Http`、`std.os.net.Net` 上の標準アダプタ、`main()` で `with { Http: HttpServer.default() }` 結線、`l2_runtime_checked`） |
+
+> **将来の標準ライブラリ拡張区分と外部エコシステム境界**:
+> - 純粋アルゴリズム系（`std.crypto.*`, `std.encoding.csv`, `std.regex`, `std.compress.inflate`, `std.log`）および OS プロセス／シグナル境界（`std.os.process`, `std.os.signal`）は `M3-B` / `M3-C` で順次追加する。
+> - ストリーミング通信・TLS・HTTP/1.1・WebSocket 等のネットワークプロトコル群は **`std.net.*`**（`M4`）に配置する。
+> - DB・メッセージブローカー・プロトコル特化生成器・GUI コア等のアプリケーション／エコシステム領域（`postgres`, `redis`, `nats`, `openapi`, `ui-core` 等）は標準ライブラリへ入れず、公式およびサードパーティの分散外部パッケージ（`sheerlang/*`、`M5`）として提供する。
 
 ### 1.2 `std.os.*` と `std.net.http` の分離理由
 
 - `std.os.{env, io, fs, net}` は OS カーネル境界に直接接する最小ルート効果群であり、ランタイムは `pub fn main()` が `effects { ... }` に明示宣言したルート効果（および `std.time.clock.Clock` / `std.random.Random`）のみを供給する。
 - 一方、`std.net.http` は `std.os.net.Net` を背景効果として実装された上位プロトコル標準パッケージである。`Http` を `std.os` から分離することで、プロトコル実装の差し替え・ミドルウェア装飾・テスト用インメモリハンドラ結線が一貫した `with { Http: ... }` モデルに収まり、OS ルート効果集合の肥大化を防ぐ。
 
-### 1.3 純粋 Sheer `std.*` モジュールと `std.math` 契約仕様
+### 1.3 純粋 Sheer `std.*` モジュールの検証モデルと主要契約仕様
 
-組み込み標準ライブラリのうち、ホスト束縛を一切持たない純粋 Sheer モジュール（`effects {}`）は通常のユーザーコードと同一の L2 SMT 検証を受け、`sheer verify --verify-std` において **`l2_proved`（`verified`）** として完全証明される（予約済み空名前空間 `std.text` / `std.collections` / `std.encoding` は `no_obligations`）。純粋層（`allow_effects = []`）では、`std.text.*`、`std.collections.*`、`std.encoding.*` と並んで **`std.math`** を `allow_std` に許可することが推奨される。
+組み込み標準ライブラリのうち、ホスト束縛を一切持たない 15 個の純粋 Sheer モジュールは、検証マニフェスト上 **`l2_proved`（5 モジュール）** と **`l2_algo_checked`（10 モジュール）** に厳格分離される（4 段階検証モデルの規範的定義は [spec/00_language_spec.md](00_language_spec.md) §6.3 を参照）。
 
-`v0.0.3` の `std.math` は、オーバーフロー安全かつ L2 完全証明済みの全域整数補助 8 関数（すべて `effects {}`）を提供する。
+- **`l2_proved`（5 モジュール：`std.math`, `std.time.duration`, `std.time.instant`, `std.encoding.binary`, `std.testing`）**:
+  - すべての定数初期化子・精錬型・関数契約・ループ不変条件・AoRTE・`VC-VACUITY` が L2 外部 SMT ソルバによって完全証明され、`sheer verify --verify-std` で **`verified`** として報告される。
+  - **依存単調性規則（`SHR-STD-MANIFEST-004`）**: `l2_proved` モジュールは `l2_algo_checked` および `l2_runtime_checked` モジュールに依存（インポート／呼び出し）してはならず、`verified` 証明が本体未証明の契約に依拠することを構造的に禁止する（例：`std.time.instant` は `std.time.duration` のみに依存し `std.time.clock` には依存しない。`std.testing` は文字列補間のみを用い `std.text` / `std.text.conv` に依存しない）。
+- **`l2_algo_checked`（10 モジュール：`std.text`, `std.text.conv`, `std.collections`, `std.path`, `std.encoding.{utf8, hex, base64, json, toml}`, `std.cli`）**:
+  - 多重ループ・再帰降下パーサ・任意長多倍長算術（`BigUInt`）等を含む複雑な純粋アルゴリズム群であり、L2 では契約・定数・精錬型の AoRTE および非空虚性（`VC-VACUITY` および `implies` 同時充足）を必須証明しつつ、独立参照オラクルおよび標準仕様テストベクタ（RFC 3629 / RFC 4648 / RFC 8259 / IEEE-754 / TOML v1.0 / POSIX・GNU CLI 規則）に対する網羅的差分検証を必須ゲートとする。
+  - 宣言された `requires` / `ensures` 契約は実行時にも毎回の呼び出しで `SHR-TRAP-CONTRACT` により強制され、ユーザープログラムの `sheer verify` がこれらの `ensures` を仮定した場合は **`trustedStdContracts`** として明示開示される。決して `verified` と偽って報告しない。
+- **`no_obligations`（0 モジュール）**:
+  - `M2` 時点の予約空プレースホルダはすべて実体化またはサブモジュール化により廃止され、現在 `no_obligations` に属するモジュールは 0 件である。
 
-| 関数 | 事前条件（`requires`） | 事後条件（`ensures`） |
-|---|---|---|
-| `minInt32` / `minInt64` | なし | `result <= a && result <= b && (result == a || result == b)`（2 引数の最小値） |
-| `maxInt32` / `maxInt64` | なし | `result >= a && result >= b && (result == a || result == b)`（2 引数の最大値） |
-| `clampInt32` / `clampInt64` | `lo <= hi` | `result >= lo && result <= hi` かつ `(x < lo implies result == lo) && (x > hi implies result == hi) && ((x >= lo && x <= hi) implies result == x)`（`[lo, hi]` 範囲へのクランプ） |
-| `absInt32` | `x > -2147483648` | `result >= 0 && (result == x || result == -x)` |
-| `absInt64` | `x > -9223372036854775808` | `result >= 0 && (result == x || result == -x)` |
+純粋層（`allow_effects = []`）では、用途に応じて `std.math`、`std.text.*`、`std.collections.*`、`std.path`、`std.encoding.*`、`std.time.duration`、`std.time.instant`、`std.cli`、`std.testing` を `allow_std` に許可できる（接頭辞パターン `"std.text.*"` は `std.text` 本体と `std.text.conv` の双方に一致する）。
+
+#### 主要な純粋 `std.*` モジュールの契約・意味論ハイライト
+
+- **`std.math`（`l2_proved`）**: オーバーフロー安全な全域整数補助（`min`/`max`/`clamp`/`abs`/`sign`、`absDiffInt32`、`checkedAbsDiffInt64`、`checkedAdd`/`checkedSub`/`checkedMul`、`divEuclid`/`remEuclid`［非負剰余］、`gcdInt32`/`gcdInt64`、`checkedPowInt64`）および IEEE-754 `Float64` 補助（`absFloat64` は NaN 保存・非 NaN 時 `result >= 0.0`、`minFloat64`/`maxFloat64`/`clampFloat64`）を L2 完全証明済みで提供する。
+- **`std.time.duration` / `std.time.instant`（`l2_proved`）**: `Duration` と `Instant` の全算術・変換に対してオーバーフロー境界定数と `checked*` / `saturating*` 変種を備え、`Duration.asMillis` / `Instant.epochMillis` は内部フィールドとの厳密等価を `ensures` で保証する。
+- **`std.encoding.binary`（`l2_proved`）**: 16/32/64 ビット Big-Endian / Little-Endian の境界検査付き読み書き・エンコード・追記を 8 ビット算術により完全証明する。
+- **`std.testing`（`l2_proved`）**: 非制約型引数 `<T>` / `<T, E>` を受ける `fail` / `assertOk` / `assertErr` / `assertSome` / `assertNone` の事後条件を `match` ベースで完全証明し、値等価比較には `T: Eq` 境界を要求する。
+- **`std.text` / `std.text.conv`（`l2_algo_checked`）**: `std.text.repeat`・`padLeft`・`padRight` は 64 MiB 上限の事前条件を備え、`std.text.conv.formatFloat64` は純粋 Sheer `BigUInt` により IEEE-754 最短往復表現を決定的な正規文法（指数 `-4 <= E < 16` では固定小数、整数値は `".0"` 付き、範囲外は小文字 `e` 指数表記、特殊値は `"NaN"`/`"Inf"`/`"-Inf"`）で生成し、`parseFloat64` と厳密往復する。
+- **`std.collections` / `std.path`（`l2_algo_checked`）**: `Deque<T>` は前後 2 スタックにより償却 $O(1)$ 操作とオーバーフローしない `Int64` 戻り値の `len` を提供し、`sortBy`/`binarySearchBy`/`dedupBy`/`map`/`filter`/`fold`/`any`/`all` は効果行変数 `<effects E>` による同期効果多相をサポートする。`std.path` は OS 依存 I/O なしの純粋字句 POSIX パス正規化を行う。
+- **`std.encoding.{utf8, hex, base64, json, toml}`（`l2_algo_checked`）**: すべてのエンコーダ／デコーダは不正入力を黙殺せず `Result` で明示拒否する。`std.encoding.json` は厳格な RFC 8259 準拠に加えて決定的な正規数値出力（有限数のみ、`-0.0` → `"0"`、整数値小数は末尾 `".0"` 除去）を規定し、`std.encoding.toml` は構造化テーブルパス表現により引用符内ドットと階層テーブルの衝突を防止する。
+- **`std.cli`（`l2_algo_checked`）**: OS 環境変数や標準入出力へ一切触れず、`List<String>` の引数配列と `CliSpec` のみから純粋に検証・解析・ヘルプ生成を行う。
 
 ### 1.4 閉じた Host ABI v1 境界（全 18 操作）と `Random.nextBytes` 契約
 
@@ -363,11 +393,11 @@ Sheer は言語コア（コンパイラ・Prelude）を最小限の汎用プリ�
 |---|---|---|
 | `Money` / `Currency` | `struct` + 通貨一致 `requires` + 整数最小単位演算 | 丸め規則・通貨コード体系・為替要件は業務領域ごとに異なるため |
 | `Decimal` | 固定小数点 `struct` + オーバーフロー安全な純粋算術 | 精度・丸めモードをライブラリ側で明示選択できるようにするため |
-| `Timestamp` / `Duration` | `Int64` ベースの名目 `type` / `struct` + 範囲 `where` | 時刻「値」の純粋計算と時刻「取得」効果 `std.time.clock.Clock` を明確に分離するため |
+| `DateTime` / `Calendar` | `std.time.instant` / `std.time.duration` 上に構築する純粋暦・タイムゾーン・営業日 `struct` / `type` | エポックミリ秒単位の純粋時刻・期間算術は `std.time.{instant, duration}`（`l2_proved`）で提供し、タイムゾーン規則・暦計算・時刻「取得」効果 `std.time.clock.Clock` と明確に分離するため |
 | `Uuid` | `Bytes` / `String` 精錬型 + `std.random.Random` 連携生成関数 | 生成効果と値表現・検証を分離するため |
 | `Secret<T, S>` | `@sensitive` 付き名目ラップ型 + 明示アンラップ境界 | ログ・公開境界漏洩防止規則（`SHR-DOC-SENS-001`）を汎用属性 `@sensitive` と `public_boundary` の合成として一貫実現するため |
 
 ### 4.3 外部エコシステムツールに分離するもの
 
 - **プロトコル特化仕様生成器**（例: `sheer-openapi` による OpenAPI 3.1 出力、`sheer-asyncapi` による AsyncAPI 出力、`sheer-graphql` による GraphQL スキーマ出力）はコンパイラ本体に含めず、言語コアの `sheer doc` / `sheer spec` が出力する **プロトコル中立な `SpecGraph` JSON（`sheer.specgraph/v2`）** を消費する独立ツールとして提供する。
-- **DB・メッセージング・クラウドドライバ**（例: `ext.postgres`、`ext.redis`、`ext.kafka`）は `std.os.net.Net` 等の標準効果上に構築された分散外部パッケージとして提供し、利用側のインフラ境界層（あるいは無レイヤー構成のエントリポイント）で業務 `effect` に結線する。
+- **DB・メッセージング・クラウドドライバ・GUI コア**（例: `ext.postgres`、`ext.redis`、`ext.nats`、`ui-core`）は `std.os.net.Net` 等の標準効果（または純粋 Sheer）上に構築された分散外部パッケージ（`sheerlang/*` 等）として提供し、利用側のインフラ境界層（あるいは無レイヤー構成のエントリポイント）で業務 `effect` に結線する。
